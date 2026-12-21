@@ -125,7 +125,7 @@ bool Backend::add(const QString &number, const QString &name, const QString &sou
         return false;
     setError({});
     // Adding a number again brings it back from the archive.
-    return change([&](Store &store) { return store.add(number, name, source.isEmpty() ? "manual" : source, {}) && store.setArchived(number, false); });
+    return change([&](Store &store) { store.forget(number); return store.add(number, name, source.isEmpty() ? "manual" : source, {}) && store.setArchived(number, false); });
 }
 
 void Backend::remove(const QString &number) {

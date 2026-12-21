@@ -7,8 +7,8 @@ Rules, always:
 - Work in tabs you open yourself, and close them when you're done.
 
 Steps:
-1. Run `{{PARCEL}} list --json` to see what is tracked already. Parcels with "archived": true are done: never update, add again or look them up, even when a shop still lists their order.
-2. AliExpress: open https://www.aliexpress.com/p/order/index.html. Look at orders from the last 90 days that have shipped. For each one that isn't already marked delivered in the list, open its tracking page and read the tracking number, carrier, current status and events.
+1. Run `{{PARCEL}} list --json` to see what is tracked already. Parcels with "archived": true are done: never update, add again or look them up, even when a shop still lists their order. Then run `{{PARCEL}} removed --json`: the user removed those numbers and orders, so leave them out entirely.
+2. AliExpress: open https://www.aliexpress.com/p/order/index.html. Look at orders from the last 90 days that have shipped. Don't add an order that is already delivered and isn't in the list. For each other order that isn't already marked delivered in the list, open its tracking page and read the tracking number, carrier, current status and events.
 3. Don't open any Amazon site: Claude in Chrome blocks them. The user adds Amazon parcels by their carrier's tracking number.
 4. Every other parcel in the list (source "manual" or "amazon") that isn't delivered or archived: open https://parcelsapp.com/en/tracking/<NUMBER> and read the status and events. If that page has nothing, try https://t.17track.net/en#nums=<NUMBER>.
 5. Record each parcel as soon as you have it, so the app shows progress:

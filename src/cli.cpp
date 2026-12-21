@@ -18,6 +18,7 @@ const char *usage =
     "       parcel archive <number>\n"
     "       parcel unarchive <number>\n"
     "       parcel remove <number>\n"
+    "       parcel removed [--json]   numbers and orders the user removed\n"
     "Data: $PARCEL_DATA, or ~/.local/share/parcel/parcels.json\n";
 
 // The value after each --option, and the words that aren't options.
@@ -97,6 +98,17 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         return 0;
     }
 
+    if (command == "removed") {
+        if (p.options.contains("json")) {
+            out << QJsonDocument(store.removed()).toJson();
+        } else {
+            for (const auto &value : store.removed())
+                out << value.toObject().value("number").toString() << "\t" << value.toObject().value("order").toString()
+                    << "\n";
+        }
+        return 0;
+    }
+
     if (p.words.size() != 1) {
         err << "parcel: " << command << " takes one tracking number\n" << usage;
         return 1;
@@ -109,6 +121,14 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
             err << "parcel: unknown source " << source << "\n";
             return 1;
         }
+        // A refresh adds shop parcels; one the user removed stays removed.
+        // Adding a number by hand brings it back.
+        if (source != "manual" && store.wasRemoved(number, p.options.value("order"))) {
+            err << "parcel: " << number << " was removed by the user; leave it out\n";
+            return 1;
+        }
+        if (source == "manual")
+            store.forget(number);
         if (!store.add(number, p.options.value("name"), source, p.options.value("order"))) {
             err << "parcel: empty tracking number\n";
             return 1;

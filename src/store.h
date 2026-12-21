@@ -32,7 +32,13 @@ public:
     // Sets the given fields of a parcel (status, summary, carrier, name,
     // events, …) and stamps it as updated now.
     bool update(const QString &number, const QJsonObject &fields);
+    // Removes a parcel and remembers its number and order, so a refresh
+    // doesn't bring it back from the shop's order list.
     bool remove(const QString &number);
+    QJsonArray removed() const { return m_removed; }
+    bool wasRemoved(const QString &number, const QString &order) const;
+    // Lets a removed number be tracked again: the user added it back.
+    void forget(const QString &number);
     // Moves a parcel to the archive or back. Unlike update, it leaves the
     // tracking's "updated" time alone.
     bool setArchived(const QString &number, bool archived);
@@ -44,4 +50,5 @@ private:
     QString m_path;
     QJsonArray m_parcels;
     QString m_lastRefresh;
+    QJsonArray m_removed;
 };

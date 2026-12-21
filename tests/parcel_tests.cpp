@@ -298,6 +298,17 @@ private slots:
 
         QCOMPARE(run({"remove", "RB123IL"}), 0);
         QCOMPARE(run({"remove", "RB123IL"}), 1);
+
+        // A refresh can't bring back what the user removed, by number or by
+        // order; adding it by hand can.
+        QCOMPARE(run({"removed", "--json"}, &out), 0);
+        QCOMPARE(QJsonDocument::fromJson(out.toUtf8()).array().first().toObject().value("order").toString(), QString("42"));
+        QCOMPARE(run({"add", "RB123IL", "--source", "aliexpress"}, &out), 1);
+        QVERIFY(out.contains("was removed by the user"));
+        QCOMPARE(run({"add", "NEW999", "--source", "aliexpress", "--order", "42"}), 1);
+        QCOMPARE(run({"add", "RB123IL"}), 0);
+        QCOMPARE(run({"removed", "--json"}, &out), 0);
+        QVERIFY(QJsonDocument::fromJson(out.toUtf8()).array().isEmpty());
         qunsetenv("PARCEL_DATA");
     }
 

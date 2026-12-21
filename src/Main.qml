@@ -604,7 +604,7 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 wrapMode: Text.Wrap
-                text: win.selected ? qsTr("%1 will no longer be tracked.").arg(win.selected.name || win.selected.number) : ""
+                text: win.selected ? qsTr("%1 will no longer be tracked, and a refresh won't add it again. To track it again, add its number with A.").arg(win.selected.name || win.selected.number) : ""
             }
         }
     }

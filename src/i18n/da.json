@@ -1,5 +1,5 @@
 {
-  "%1 will no longer be tracked.": "%1 bliver ikke længere fulgt.",
+  "%1 will no longer be tracked, and a refresh won't add it again. To track it again, add its number with A.": "%1 bliver ikke længere fulgt, og en opdatering tilføjer den ikke igen. Tilføj nummeret med A for at følge den igen.",
   "Add": "Tilføj",
   "Add a parcel": "Tilføj en pakke",
   "Add a tracking number": "Tilføj et trackingnummer",

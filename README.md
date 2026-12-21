@@ -33,7 +33,7 @@ parcel archive|unarchive <number>
 parcel remove <number>
 ```
 
-Archived parcels stay in the app, under the Archive tab, and a refresh leaves them alone.
+Archived parcels stay in the app, under the Archive tab, and a refresh leaves them alone. A removed parcel is remembered (`parcel removed`), so a refresh never adds it back from the shop; adding its number by hand tracks it again.
 
 Data lives in `~/.local/share/parcel/parcels.json` (or `$PARCEL_DATA`).
 

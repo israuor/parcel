@@ -30,6 +30,7 @@ QString Store::normalized(const QString &number) {
 bool Store::load(QString *error) {
     m_parcels = {};
     m_lastRefresh.clear();
+    m_removed = {};
     QFile file(m_path);
     if (!file.exists())
         return true;
@@ -47,6 +48,7 @@ bool Store::load(QString *error) {
     }
     m_parcels = doc.object().value("parcels").toArray();
     m_lastRefresh = doc.object().value("lastRefresh").toString();
+    m_removed = doc.object().value("removed").toArray();
     return true;
 }
 
@@ -57,6 +59,8 @@ bool Store::save(QString *error) const {
     QJsonObject root{{"parcels", m_parcels}};
     if (!m_lastRefresh.isEmpty())
         root.insert("lastRefresh", m_lastRefresh);
+    if (!m_removed.isEmpty())
+        root.insert("removed", m_removed);
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(root).toJson()) < 0 || !file.commit()) {
         if (error)
             *error = QStringLiteral("Can't save %1: %2").arg(m_path, file.errorString());
@@ -125,6 +129,29 @@ bool Store::remove(const QString &number) {
     const int at = indexOf(number);
     if (at < 0)
         return false;
+    const QJsonObject parcel = m_parcels[at].toObject();
+    forget(number);
+    QJsonObject entry{{"number", parcel.value("number")}};
+    if (parcel.contains("order"))
+        entry.insert("order", parcel.value("order"));
+    m_removed.append(entry);
     m_parcels.removeAt(at);
     return true;
+}
+
+bool Store::wasRemoved(const QString &number, const QString &order) const {
+    const QString n = normalized(number);
+    for (const auto &value : m_removed) {
+        const QJsonObject entry = value.toObject();
+        if (entry.value("number").toString() == n || (!order.isEmpty() && entry.value("order").toString() == order))
+            return true;
+    }
+    return false;
+}
+
+void Store::forget(const QString &number) {
+    const QString n = normalized(number);
+    for (int i = m_removed.size() - 1; i >= 0; --i)
+        if (m_removed[i].toObject().value("number").toString() == n)
+            m_removed.removeAt(i);
 }
