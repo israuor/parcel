@@ -11,9 +11,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QStandardPaths>
 #include <QUrl>
 #include <algorithm>
+
+#include "cainiao.h"
 
 namespace {
 
@@ -39,9 +43,12 @@ QString findClaude() {
 
 } // namespace
 
-Backend::Backend(const QString &dataPath, const QString &claude, const QString &self, QObject *parent)
+Backend::Backend(const QString &dataPath, const QString &claude, const QString &self, const QString &trackingBase,
+                 QObject *parent)
     : QObject(parent), m_dataPath(dataPath), m_claude(claude.isEmpty() ? findClaude() : claude),
-      m_self(self.isEmpty() ? QCoreApplication::applicationFilePath() : self) {
+      m_self(self.isEmpty() ? QCoreApplication::applicationFilePath() : self), m_trackingBase(trackingBase) {
+    m_hourly.setInterval(60 * 60 * 1000);
+    connect(&m_hourly, &QTimer::timeout, this, &Backend::updateTracking);
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &Backend::readOutput);
     connect(&m_process, &QProcess::finished, this, &Backend::finished);
@@ -134,6 +141,77 @@ void Backend::remove(const QString &number) {
 
 void Backend::archive(const QString &number, bool archived) {
     change([&](Store &store) { return store.setArchived(number, archived); });
+}
+
+void Backend::startHourlyUpdates() {
+    updateTracking();
+    m_hourly.start();
+}
+
+void Backend::updateTracking() {
+    if (updating())
+        return;
+    QStringList numbers;
+    for (const auto &value : m_parcels) {
+        const QVariantMap parcel = value.toMap();
+        if (parcel.value("status").toString() != "delivered")
+            numbers << parcel.value("number").toString();
+    }
+    if (numbers.isEmpty())
+        return;
+
+    m_asked = numbers.size();
+    m_failed = 0;
+    m_pending = numbers.size();
+    emit updatingChanged();
+    if (!refreshing())
+        setProgress(tr("Updating tracking…"));
+    for (const QString &number : numbers) {
+        QNetworkRequest request(Cainiao::url(number, m_trackingBase));
+        // Cainiao's page is made for browsers, and answers them.
+        request.setHeader(QNetworkRequest::UserAgentHeader, "Mozilla/5.0 (X11; Linux x86_64)");
+        request.setTransferTimeout(20000);
+        QNetworkReply *reply = m_network.get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, number, reply] { tracked(number, reply); });
+    }
+}
+
+void Backend::tracked(const QString &number, QNetworkReply *reply) {
+    reply->deleteLater();
+    const Cainiao::Result result =
+        reply->error() == QNetworkReply::NoError ? Cainiao::parse(reply->readAll()) : Cainiao::Result{};
+    if (!result.valid) {
+        ++m_failed;
+    } else if (result.found) {
+        change([&](Store &store) {
+            const int at = store.indexOf(number);
+            if (at < 0)
+                return false;
+            QJsonObject fields = result.fields;
+            if (store.parcels()[at].toObject().value("carrier").toString().isEmpty())
+                fields.insert("carrier", "Cainiao");
+            return store.update(number, fields);
+        });
+    }
+
+    if (--m_pending > 0)
+        return;
+    if (m_failed == m_asked) {
+        m_trackingFailed = true;
+        setError(tr("Couldn't get tracking from Cainiao. Check the internet connection, or press R to have Claude look instead."));
+    } else {
+        // Clear only our own message, never one a refresh left.
+        if (m_trackingFailed)
+            setError({});
+        m_trackingFailed = false;
+        change([](Store &store) {
+            store.setLastRefresh(QDateTime::currentDateTime().toString(Qt::ISODate));
+            return true;
+        });
+    }
+    if (!refreshing())
+        setProgress({});
+    emit updatingChanged();
 }
 
 QString Backend::refreshPrompt() const {
@@ -229,6 +307,9 @@ void Backend::finished(int exitCode, QProcess::ExitStatus status) {
         });
     }
     emit refreshingChanged();
+    // What Claude just added gets its tracking from Cainiao.
+    if (!m_cancelled)
+        updateTracking();
 }
 
 void Backend::openTracking(const QString &number) const {

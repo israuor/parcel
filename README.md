@@ -2,16 +2,20 @@
 
 ![Parcel](docs/screenshot.png)
 
-Track parcels from AliExpress and any carrier. Nothing runs in the background: you press **Refresh**, and Claude Code, using Claude in Chrome in your own signed-in browser, reads your recent AliExpress orders and looks up the numbers you added by hand on parcelsapp.com (falling back to 17track.net). It records each parcel through `parcel update`, and the window shows it as soon as it's written.
+Track parcels from AliExpress and any carrier. Nothing runs in the background, only while the window is open:
 
-A refresh can only read. Claude may use the browser and this app's own command, and every other tool is refused (`--permission-mode dontAsk`). Its instructions are in `src/refresh-prompt.md`. Each refresh uses your Claude plan's usage.
+- **Update (U)** fetches tracking from Cainiao, AliExpress's logistics network, when the app opens, every hour while it stays open, and whenever you press U. No account, key or Claude needed. It uses the JSON behind Cainiao's public tracking page, which isn't an official API: if Cainiao changes it, the window says so.
+- **Refresh with Claude (R)** runs Claude Code with Claude in Chrome in your own signed-in browser: it finds new orders on your AliExpress order page, and looks up hand-added numbers Cainiao doesn't know on parcelsapp.com (or 17track.net). It records what it finds through `parcel add` and `parcel update`, and the app then fetches the new parcels' tracking from Cainiao.
+
+A refresh can only read. Claude may use the browser and this app's own command, and every other tool is refused (`--permission-mode dontAsk`). Its instructions are in `src/refresh-prompt.md`. Each refresh uses your Claude plan's usage; Update doesn't.
 
 ## Shortcuts
 
 | Key | Action |
 | --- | --- |
 | A | Add a tracking number |
-| R | Refresh with Claude in Chrome |
+| U | Update tracking from Cainiao |
+| R | Find new orders with Claude in Chrome |
 | Esc | Stop the refresh |
 | ↑ ↓ | Pick a parcel |
 | O | Open the tracking page |
@@ -29,6 +33,7 @@ parcel list [--json]
 parcel add <number> [--name TEXT] [--source manual|aliexpress] [--order ID]
 parcel update <number> [--status pending|transit|pickup|delivered|problem] [--summary TEXT]
                        [--carrier TEXT] [--eta TEXT] [--name TEXT] [--events JSON-ARRAY]
+parcel track
 parcel archive|unarchive <number>
 parcel remove <number>
 ```

@@ -4,7 +4,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include "backend.h"
 #include "store.h"
+
+#include <QCoreApplication>
+#include <QEventLoop>
 
 namespace {
 
@@ -17,6 +21,7 @@ const char *usage =
     "                     [--events JSON-ARRAY]\n"
     "       parcel archive <number>\n"
     "       parcel unarchive <number>\n"
+    "       parcel track             fetch tracking from Cainiao for parcels not yet delivered\n"
     "       parcel remove <number>\n"
     "       parcel removed [--json]   numbers and orders the user removed\n"
     "Data: $PARCEL_DATA, or ~/.local/share/parcel/parcels.json\n";
@@ -94,6 +99,28 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
                     << (o.value("archived").toBool() ? " (archived)" : "") << "\t"
                     << o.value("name").toString() << "\t" << o.value("summary").toString() << "\n";
             }
+        }
+        return 0;
+    }
+
+    if (command == "track") {
+        Backend backend(store.path());
+        QEventLoop loop;
+        QObject::connect(&backend, &Backend::updatingChanged, &loop, [&] {
+            if (!backend.updating())
+                loop.quit();
+        });
+        backend.updateTracking();
+        if (backend.updating())
+            loop.exec();
+        if (!backend.error().isEmpty()) {
+            err << "parcel: " << backend.error() << "\n";
+            return 1;
+        }
+        for (const auto &value : backend.parcels()) {
+            const QVariantMap p = value.toMap();
+            out << p.value("number").toString() << "\t" << p.value("status").toString() << "\t"
+                << p.value("summary").toString() << "\n";
         }
         return 0;
     }

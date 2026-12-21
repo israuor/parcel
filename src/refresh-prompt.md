@@ -8,11 +8,12 @@ Rules, always:
 
 Steps:
 1. Run `{{PARCEL}} list --json` to see what is tracked already. Parcels with "archived": true are done: never update, add again or look them up, even when a shop still lists their order. Then run `{{PARCEL}} removed --json`: the user removed those numbers and orders, so leave them out entirely.
-2. AliExpress: open https://www.aliexpress.com/p/order/index.html. Look at orders from the last 90 days that have shipped. Don't add an order that is already delivered and isn't in the list. For each other order that isn't already marked delivered in the list, open its tracking page and read the tracking number, carrier, current status and events.
-3. Every other parcel in the list (source "manual") that isn't delivered or archived: open https://parcelsapp.com/en/tracking/<NUMBER> and read the status and events. If that page has nothing, try https://t.17track.net/en#nums=<NUMBER>.
+2. AliExpress: open https://www.aliexpress.com/p/order/index.html. Look at orders from the last 90 days that have shipped. Don't add an order that is already delivered and isn't in the list. For each shipped order that isn't in the list yet, open its tracking page and read the tracking number and carrier. Parcels already in the list with "tracker": "cainiao" get their tracking from Cainiao by themselves after you finish: don't look them up.
+3. Every parcel in the list without "tracker": "cainiao" that isn't delivered or archived: open https://parcelsapp.com/en/tracking/<NUMBER> and read the status and events. If that page has nothing, try https://t.17track.net/en#nums=<NUMBER>.
 4. Record each parcel as soon as you have it, so the app shows progress:
    - A shop parcel not in the list yet: `{{PARCEL}} add <NUMBER> --name "<short item name, 2-5 English words>" --source aliexpress --order <ORDER ID>`
-   - Then: `{{PARCEL}} update <NUMBER> --status <STATUS> --summary "<latest event, one line>" --carrier "<carrier>" --eta "<expected delivery, if shown>" --events '<JSON array>'`
+   - For a new AliExpress parcel, `add` is enough, with `{{PARCEL}} update <NUMBER> --carrier "<carrier>"` if the page names one: the app fetches its tracking from Cainiao after you finish.
+   - For a parcel you looked up in step 3: `{{PARCEL}} update <NUMBER> --status <STATUS> --summary "<latest event, one line>" --carrier "<carrier>" --eta "<expected delivery, if shown>" --events '<JSON array>'`
    - STATUS is one of: pending (not shipped or no scans yet), transit, pickup (waiting at a post office, locker or pickup point), delivered, problem (customs hold, return, failed delivery).
    - The events array holds up to 15 events, newest first, each {"time": "YYYY-MM-DD HH:MM", "text": "...", "place": "..."}. Write the event text in English.
 5. Finish with one short sentence for the user: how many parcels you updated, and anything you couldn't check and why.

@@ -115,6 +115,7 @@ ApplicationWindow {
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: addDialog.open() }
+    Shortcut { sequence: "U"; enabled: !win.typing && !backend.updating; onActivated: backend.updateTracking() }
     Shortcut { sequence: "R"; enabled: !win.typing && !backend.refreshing; onActivated: backend.refresh() }
     Shortcut { sequence: "Escape"; enabled: !win.typing && backend.refreshing; onActivated: backend.cancelRefresh() }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.select(parcelList.currentIndex - 1) }
@@ -203,7 +204,7 @@ ApplicationWindow {
                     BusyIndicator {
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        visible: backend.refreshing
+                        visible: backend.refreshing || backend.updating
                         running: visible
                     }
                     Label {
@@ -222,9 +223,18 @@ ApplicationWindow {
                         Material.roundedScale: theme.radius
                         onClicked: addDialog.open()
                     }
+                    Button {
+                        objectName: "updateButton"
+                        text: qsTr("Update")
+                        flat: true
+                        enabled: !backend.updating
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: backend.updateTracking()
+                    }
                     AccentButton {
                         objectName: "refreshButton"
-                        text: backend.refreshing ? qsTr("Stop") : qsTr("Refresh")
+                        text: backend.refreshing ? qsTr("Stop") : qsTr("Refresh with Claude")
                         onClicked: backend.refreshing ? backend.cancelRefresh() : backend.refresh()
                     }
                 }
@@ -465,7 +475,7 @@ ApplicationWindow {
                             Label {
                                 anchors.centerIn: parent
                                 visible: events.count === 0
-                                text: win.showArchive ? qsTr("No tracking events.") : qsTr("No tracking events yet. Press R to check.")
+                                text: win.showArchive ? qsTr("No tracking events.") : qsTr("No tracking events yet. Press U to update, or R to have Claude look.")
                                 color: win.muted
                             }
                         }
@@ -613,7 +623,8 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "A", action: qsTr("Add a tracking number") },
-                    { keys: "R", action: qsTr("Refresh with Claude in Chrome") },
+                    { keys: "U", action: qsTr("Update tracking from Cainiao") },
+                    { keys: "R", action: qsTr("Find new orders with Claude in Chrome") },
                     { keys: "Esc", action: qsTr("Stop the refresh") },
                     { keys: "↑ ↓", action: qsTr("Pick a parcel") },
                     { keys: "O", action: qsTr("Open the tracking page") },

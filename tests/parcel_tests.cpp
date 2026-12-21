@@ -14,6 +14,7 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "cainiao.h"
 #include "cli.h"
 #include "store.h"
 #include "theme.h"
@@ -64,6 +65,12 @@ QString fakeClaude(const QString &directory, int exitCode) {
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }
+
+// A Cainiao answer, made up, in the shape global.cainiao.com sends.
+const QByteArray cainiaoPickup = R"({"success":true,"module":[{"mailNo":"LP1","status":"CLEAR_CUSTOMS","detailList":[
+  {"timeStr":"2026-12-20 17:23:16","standerdDesc":"Carrier update","desc":"[IL,Haifa,North 3100000] Your package is now available for pickup at the designated location.","actionCode":"GSTA_INFORM_BUYER"},
+  {"timeStr":"2026-12-19 14:42:09","standerdDesc":"Departed from customs","desc":"Leaving customs","actionCode":"CC_HO_OUT_SUCCESS"},
+  {"timeStr":"2026-12-12 11:05:00","standerdDesc":"Accepted by carrier","desc":"","actionCode":"PICKUP"}]}]})";
 
 // QTest::keyClicks only takes widgets; a QQuickWindow gets one key at a time.
 void type(QWindow *window, const QString &text) {
@@ -245,6 +252,71 @@ private slots:
         QVERIFY(backend.add("bbb", ""));
         QCOMPARE(backend.parcels().size(), 2);
         QVERIFY(backend.archived().isEmpty());
+    }
+
+    void cainiaoReadsTracking() {
+        const Cainiao::Result pickup = Cainiao::parse(cainiaoPickup);
+        QVERIFY(pickup.valid && pickup.found);
+        QCOMPARE(pickup.fields.value("status").toString(), QString("pickup"));
+        QCOMPARE(pickup.fields.value("summary").toString(),
+                 QString("Your package is now available for pickup at the designated location."));
+        const QJsonArray events = pickup.fields.value("events").toArray();
+        QCOMPARE(events.size(), 3);
+        QCOMPARE(events[0].toObject().value("place").toString(), QString("Haifa"));
+        QCOMPARE(events[0].toObject().value("time").toString(), QString("2026-12-20 17:23"));
+        QCOMPARE(events[1].toObject().value("text").toString(), QString("Departed from customs"));
+        QCOMPARE(pickup.fields.value("tracker").toString(), QString("cainiao"));
+
+        const Cainiao::Result delivered = Cainiao::parse(
+            R"({"success":true,"module":[{"status":"DELIVERED","detailList":[{"timeStr":"2026-11-15 18:18:56","standerdDesc":"Package delivered","actionCode":"GTMS_SIGNED"}]}]})");
+        QCOMPARE(delivered.fields.value("status").toString(), QString("delivered"));
+        const Cainiao::Result moving = Cainiao::parse(
+            R"({"success":true,"module":[{"status":"CLEAR_CUSTOMS","detailList":[{"timeStr":"2026-12-20 14:42:09","standerdDesc":"Departed from customs","actionCode":"CC_HO_OUT_SUCCESS"}]}]})");
+        QCOMPARE(moving.fields.value("status").toString(), QString("transit"));
+
+        // Unknown numbers, and answers of another shape, say so.
+        const Cainiao::Result unknown = Cainiao::parse(R"({"success":true,"module":[{"mailNo":"X","detailList":[]}]})");
+        QVERIFY(unknown.valid && !unknown.found);
+        QVERIFY(!Cainiao::parse("<html>captcha</html>").valid);
+        QVERIFY(!Cainiao::parse(R"({"success":false})").valid);
+        QVERIFY(Cainiao::url("LP 1").toString().startsWith("https://global.cainiao.com/global/detail.json?mailNos=LP"));
+    }
+
+    void updateFetchesTrackingFromCainiao() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("cainiao"));
+        QVERIFY(write(dir.filePath("cainiao/LP1.json"), cainiaoPickup));
+        const QString path = dir.filePath("parcels.json");
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"), QUrl::fromLocalFile(dir.filePath("cainiao")).toString());
+        QVERIFY(backend.add("LP1", "Lamp"));
+        QVERIFY(backend.add("UNKNOWN", "Desk"));
+        QVERIFY(backend.add("DONE", "Chair"));
+        {
+            Store store(path);
+            QVERIFY(store.load());
+            QVERIFY(store.update("DONE", {{"status", "delivered"}}));
+            QVERIFY(store.save());
+        }
+        QTRY_COMPARE(backend.parcels().last().toMap().value("status").toString(), QString("delivered"));
+
+        backend.updateTracking();
+        QVERIFY(backend.updating());
+        QTRY_VERIFY(!backend.updating());
+        QVariantMap lamp;
+        for (const auto &p : backend.parcels())
+            if (p.toMap().value("number") == "LP1")
+                lamp = p.toMap();
+        QCOMPARE(lamp.value("status").toString(), QString("pickup"));
+        QCOMPARE(lamp.value("carrier").toString(), QString("Cainiao"));
+        QCOMPARE(lamp.value("tracker").toString(), QString("cainiao"));
+        // One number Cainiao can't answer isn't an error; none answering is.
+        QVERIFY(backend.error().isEmpty());
+        QVERIFY(!backend.lastRefresh().isEmpty());
+
+        QVERIFY(QFile::remove(dir.filePath("cainiao/LP1.json")));
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY(backend.error().contains("Cainiao"));
     }
 
     void storeRefusesABrokenFile() {

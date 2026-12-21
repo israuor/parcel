@@ -59,6 +59,11 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
 
+    // Tracking from Cainiao now, and every hour while the window is open.
+    // A screenshot run below stays offline, so it always looks the same.
+    if (qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT").isEmpty())
+        backend.startHourlyUpdates();
+
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
     // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
