@@ -482,6 +482,7 @@ private slots:
         QVERIFY(recorded.contains("Bash(/opt/parcel *)"));
         QVERIFY(recorded.contains("dontAsk"));
         QVERIFY(recorded.contains("--model\nsonnet\n"));
+        QVERIFY(recorded.contains("as its own Bash call"));
         QVERIFY(recorded.contains("/opt/parcel list --json"));
         QVERIFY(!recorded.contains("amazon"));
         // Israel Post comes before the general trackers.
