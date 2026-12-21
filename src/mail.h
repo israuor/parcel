@@ -35,11 +35,17 @@ struct Notice {
     QString eta;         // the expected delivery the email gives (Amazon, iHerb)
     QString link;        // the shop's tracking page for it (Amazon, iHerb)
     QString carrier;     // who delivers it, when the email says (iHerb)
+    QString image;       // the first item's picture, on the shop's image server
     QDateTime when;
 };
 
 // Reads one email. A notice of kind None is one Parcel has no use for.
 Notice read(const QString &subject, const QString &html, const QDateTime &when, const QString &from = {});
+
+// The first ordered item's picture in a shop's email: the shop's own product
+// photo, never a logo, an icon or a "you may also like" item. Empty when the
+// email has none.
+QString imageIn(const QString &html, const QString &shop);
 
 // A product title as the list shows it: its first few words. AliExpress cuts
 // titles off mid-word, Amazon after a whole word.

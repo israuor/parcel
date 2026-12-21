@@ -232,14 +232,57 @@ Mail::Notice readIHerb(const QString &s, const QString &html, Mail::Notice notic
 
 } // namespace
 
+QString Mail::imageIn(const QString &html, const QString &shop) {
+    // Each shop's product photos, in the order the email lists them: the
+    // ordered items come first, recommendations after them.
+    static const QRegularExpression aliexpress(QStringLiteral("https://ae-pic[a-z0-9-]*\\.aliexpress-media\\.com/kf/[A-Za-z0-9]+\\.(?:jpg|jpeg|png|webp)(?=[\"'])"));
+    static const QRegularExpression alicdn(QStringLiteral("https://ae0[0-9]\\.alicdn\\.com/kf/[A-Za-z0-9]+\\.(?:jpg|jpeg|png|webp)(?=[\"'])"));
+    static const QRegularExpression amazon(QStringLiteral("https://m\\.media-amazon\\.com/images/I/[A-Za-z0-9+%-]+(?:\\._[A-Za-z0-9_,]+_)?\\.(?:jpg|jpeg|png)"));
+    static const QRegularExpression iherb(QStringLiteral("https://s3\\.images-iherb\\.com/[a-z]{3}/[a-z]{3}[0-9]+/m/[0-9]+\\.jpg"));
+    QString found;
+    if (shop == "amazon") {
+        found = amazon.match(html).captured(0);
+        // A bigger picture than the email's thumbnail, from the same server.
+        found.replace(QRegularExpression(QStringLiteral("\\._[A-Za-z0-9_,]+_\\.")), "._SL300_.");
+    } else if (shop == "iherb") {
+        // The email's own size: the large one is over a megabyte.
+        found = iherb.match(html).captured(0);
+    } else {
+        // The item's photo sits right before its title (the text cut off
+        // with "..."); banners come earlier.
+        static const QRegularExpression title(QStringLiteral(">[^<>]{7,}(?:\\.\\.\\.|\\x{2026})\\s*<"));
+        const auto cut = title.match(html);
+        const qsizetype before = cut.hasMatch() ? cut.capturedStart() : html.size();
+        for (const QRegularExpression *server : {&aliexpress, &alicdn})
+            for (auto it = server->globalMatch(html); it.hasNext();) {
+                const auto match = it.next();
+                if (match.capturedStart() > before && !found.isEmpty())
+                    break;
+                found = match.captured(0);
+                if (match.capturedStart() > before)
+                    break;
+            }
+        // Its server sends WebP for the bare address, a small JPEG for this.
+        if (!found.isEmpty())
+            found += "_220x220.jpg";
+    }
+    return found;
+}
+
 Mail::Notice Mail::read(const QString &subject, const QString &html, const QDateTime &when, const QString &from) {
     Notice notice;
     notice.when = when;
     const QString s = subject.simplified();
-    if (from.contains("amazon.", Qt::CaseInsensitive) || s.contains("Amazon.com"))
-        return readAmazon(s, html, notice);
-    if (from.contains("iherb.com", Qt::CaseInsensitive) || html.contains("iherb.com/tr/carrierTracking"))
-        return readIHerb(s, html, notice);
+    if (from.contains("amazon.", Qt::CaseInsensitive) || s.contains("Amazon.com")) {
+        notice = readAmazon(s, html, notice);
+        notice.image = imageIn(html, "amazon");
+        return notice;
+    }
+    if (from.contains("iherb.com", Qt::CaseInsensitive) || html.contains("iherb.com/tr/carrierTracking")) {
+        notice = readIHerb(s, html, notice);
+        notice.image = imageIn(html, "iherb");
+        return notice;
+    }
     notice.shop = "aliexpress";
 
     static const QRegularExpression package(QStringLiteral("^Package ([A-Z0-9]{6,40})\\b(.*)$"));
@@ -269,6 +312,7 @@ Mail::Notice Mail::read(const QString &subject, const QString &html, const QDate
         return notice;
     }
     notice.name = shortName(titleIn(html));
+    notice.image = imageIn(html, "aliexpress");
     return notice;
 }
 
@@ -428,6 +472,18 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
             break;
         }
         }
+    }
+
+    // The first picture an email shows stays the parcel's picture.
+    for (const Notice &n : notices) {
+        if (n.image.isEmpty())
+            continue;
+        int at = n.number.isEmpty() ? -1 : store.indexOf(n.number);
+        for (const QString &order : n.orders)
+            if (at < 0)
+                at = indexOfOrder(store.parcels(), order, false);
+        if (at >= 0 && store.parcels()[at].toObject().value("image").toString().isEmpty())
+            store.update(store.parcels()[at].toObject().value("number").toString(), {{"image", n.image}}, false);
     }
 
     int changed = 0;

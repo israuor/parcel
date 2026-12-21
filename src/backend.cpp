@@ -13,6 +13,8 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QCryptographicHash>
+#include <QImage>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
@@ -80,6 +82,8 @@ Backend::Backend(const QString &dataPath, const QString &claude, const QString &
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &Backend::reload);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &Backend::reload);
     reload();
+    // Pictures of parcels removed since the last start.
+    pruneImages();
 }
 
 Backend::~Backend() {
@@ -110,8 +114,18 @@ void Backend::reload() {
     }
 
     QList<QVariantMap> list;
-    for (const auto &value : store.parcels())
-        list << value.toObject().toVariantMap();
+    for (const auto &value : store.parcels()) {
+        QVariantMap map = value.toObject().toVariantMap();
+        const QString image = map.value("image").toString();
+        if (!image.isEmpty()) {
+            const QString file = imageFile(image);
+            if (QFile::exists(file))
+                map.insert("imageFile", QUrl::fromLocalFile(file).toString());
+            else
+                fetchImage(image);
+        }
+        list << map;
+    }
     std::stable_sort(list.begin(), list.end(), [](const QVariantMap &a, const QVariantMap &b) {
         const int ra = rank(a.value("status").toString()), rb = rank(b.value("status").toString());
         if (ra != rb)
@@ -128,6 +142,59 @@ void Backend::reload() {
     m_archived = archived;
     m_lastRefresh = store.lastRefresh();
     emit parcelsChanged();
+}
+
+QString Backend::imageFile(const QString &url) const {
+    const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QFileInfo(m_dataPath).absolutePath() + "/images/" + QString::fromLatin1(hash) + ".img";
+}
+
+void Backend::fetchImage(const QString &url) {
+    if (m_imagesAsked.contains(url))
+        return;
+    m_imagesAsked << url;
+    const QUrl address(url);
+    // Only the shops' image servers, never anything else an email links to
+    // (tests use local files).
+    static const QStringList servers{"aliexpress-media.com", "alicdn.com", "media-amazon.com", "images-iherb.com"};
+    const bool allowed = address.isLocalFile()
+                         || (address.scheme() == "https"
+                             && std::any_of(servers.begin(), servers.end(), [&](const QString &server) {
+                                    return address.host() == server || address.host().endsWith("." + server);
+                                }));
+    if (!allowed)
+        return;
+    QNetworkRequest request(address);
+    request.setHeader(QNetworkRequest::UserAgentHeader, "Mozilla/5.0 (X11; Linux x86_64)");
+    request.setRawHeader("Accept", "image/jpeg,image/png");
+    request.setTransferTimeout(20000);
+    QNetworkReply *reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
+        reply->deleteLater();
+        const QByteArray data = reply->read(5 * 1024 * 1024);
+        // Kept only if it is a picture Qt can show.
+        if (reply->error() != QNetworkReply::NoError || QImage::fromData(data).isNull())
+            return;
+        const QString file = imageFile(url);
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QSaveFile out(file);
+        if (out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit())
+            reload();
+    });
+}
+
+void Backend::pruneImages() {
+    Store store(m_dataPath);
+    if (!store.load())
+        return;
+    QSet<QString> used;
+    for (const auto &value : store.parcels())
+        if (const QString image = value.toObject().value("image").toString(); !image.isEmpty())
+            used << QFileInfo(imageFile(image)).fileName();
+    QDir folder(QFileInfo(m_dataPath).absolutePath() + "/images");
+    for (const QString &name : folder.entryList({"*.img"}, QDir::Files))
+        if (!used.contains(name))
+            folder.remove(name);
 }
 
 bool Backend::change(const std::function<bool(Store &)> &edit) {
@@ -194,9 +261,15 @@ QString Backend::mailStatePath() const {
 QSet<QString> Backend::seenMail() const {
     QFile file(mailStatePath());
     QSet<QString> seen;
-    if (file.open(QIODevice::ReadOnly))
-        for (const auto &id : QJsonDocument::fromJson(file.readAll()).object().value("seen").toArray())
-            seen << id.toString();
+    if (!file.open(QIODevice::ReadOnly))
+        return seen;
+    const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
+    // Emails read before Parcel kept item pictures are read once more, for
+    // theirs; applying an email twice changes nothing else.
+    if (state.value("version").toInt() < 2)
+        return seen;
+    for (const auto &id : state.value("seen").toArray())
+        seen << id.toString();
     return seen;
 }
 
@@ -233,7 +306,7 @@ void Backend::mailChecked(const QSet<QString> &listed, const QList<Mail::Notice>
             ids.append(id);
         QSaveFile file(mailStatePath());
         if (file.open(QIODevice::WriteOnly)) {
-            file.write(QJsonDocument(QJsonObject{{"seen", ids}}).toJson(QJsonDocument::Compact));
+            file.write(QJsonDocument(QJsonObject{{"version", 2}, {"seen", ids}}).toJson(QJsonDocument::Compact));
             file.commit();
         }
     }

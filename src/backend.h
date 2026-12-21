@@ -105,6 +105,11 @@ private:
     void mailChecked(const QSet<QString> &listed, const QList<Mail::Notice> &read, const QString &error);
     QSet<QString> seenMail() const;
     void stampChecked();
+    // Item pictures, kept in images/ beside the data: each is downloaded
+    // once, from the shops' own image servers only.
+    QString imageFile(const QString &url) const;
+    void fetchImage(const QString &url);
+    void pruneImages();
     void log(const QString &line);
 
     QString m_dataPath;
@@ -131,5 +136,6 @@ private:
     Gmail m_gmail;
     bool m_checkingMail = false;
     bool m_mailFailed = false;
+    QSet<QString> m_imagesAsked;
     QFile m_log;
 };

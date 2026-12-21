@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QImage>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -340,6 +341,74 @@ private slots:
         QCOMPARE(Mail::read("Refund on order 111-0000003-1111111", {}, when, "payments-messages@amazon.com").kind,
                  Mail::Notice::Cancelled);
         QCOMPARE(Mail::read("amazon.com: Sign-in", {}, when, "account-update@amazon.com").kind, Mail::Notice::None);
+    }
+
+    void mailFindsTheItemsPicture() {
+        // Made-up addresses in each shop's shape: banners and icons first,
+        // then the ordered item, then "you may also like" items.
+        const QString aliexpress = "<img src=\"https://ae-pic-a1.aliexpress-media.com/kf/Sbanner1T.png\">"
+                                 "<img src=\"https://ae-pic-a1.aliexpress-media.com/kf/Sicon/54x54.png\">"
+                                 "<img src=\"https://ae-pic-a1.aliexpress-media.com/kf/Sitem2W.png\"><div><span>3D ABS Car Fender Emblem ...</span></div>" "<img src=\"https://ae-pic-a1.aliexpress-media.com/kf/Sother3.jpg\">";
+        QCOMPARE(Mail::imageIn(aliexpress, "aliexpress"), QString("https://ae-pic-a1.aliexpress-media.com/kf/Sitem2W.png_220x220.jpg"));
+        const QString amazon = "<img src=\"https://m.media-amazon.com/images/G/01/outbound/etc/steptracker-checkmark._CB55_.png\">"
+                                 "<img src=\"https://m.media-amazon.com/images/I/71abcDEF12L._SS90_.jpg\" alt=\"Cargo pants\">"
+                                 "<img src=\"https://m.media-amazon.com/images/I/51zzzZZZ99L._SR276,276_.jpg\" alt=\"Belt\">";
+        QCOMPARE(Mail::imageIn(amazon, "amazon"), QString("https://m.media-amazon.com/images/I/71abcDEF12L._SL300_.jpg"));
+        const QString iherb = "<img src=\"https://s3.images-iherb.com/static/i/myaccount/emails/iherb-header-v2.png\">"
+                                 "<img src=\"https://s3.images-iherb.com/cgn/cgn00001/m/12.jpg\"><img src=\"https://s3.images-iherb.com/drb/drb00002/l/34.jpg\">";
+        QCOMPARE(Mail::imageIn(iherb, "iherb"), QString("https://s3.images-iherb.com/cgn/cgn00001/m/12.jpg"));
+        QCOMPARE(Mail::imageIn("<p>No pictures</p>", "aliexpress"), QString());
+        QCOMPARE(Mail::read("Order 8100000000000011: order confirmed", aliexpress, QDateTime::currentDateTime()).image,
+                 QString("https://ae-pic-a1.aliexpress-media.com/kf/Sitem2W.png_220x220.jpg"));
+    }
+
+    void parcelsShowTheirItemsPicture() {
+        QTemporaryDir dir;
+        QImage picture(8, 8, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(dir.filePath("item.png")));
+        QVERIFY(write(dir.filePath("broken.png"), "not a picture"));
+        const QString path = dir.filePath("parcels.json");
+        {
+            Store store(path);
+            QVERIFY(store.add("LP1", "Lamp", "aliexpress", {}));
+            QVERIFY(store.add("LP2", "Desk", "aliexpress", {}));
+            QVERIFY(store.add("LP3", "Chair", "aliexpress", {}));
+            QVERIFY(store.update("LP1", {{"image", QUrl::fromLocalFile(dir.filePath("item.png")).toString()}}, false));
+            QVERIFY(store.update("LP2", {{"image", QUrl::fromLocalFile(dir.filePath("broken.png")).toString()}}, false));
+            // Only the shops' image servers: this one isn't fetched.
+            QVERIFY(store.update("LP3", {{"image", "https://tracker.example.com/open.png"}}, false));
+            QVERIFY(store.save());
+            // The first picture stays: a later email doesn't replace it.
+            Mail::Notice n;
+            n.kind = Mail::Notice::Ordered;
+            n.shop = "aliexpress";
+            n.orders = {"LP1"};
+            n.image = "https://ae-pic-a1.aliexpress-media.com/kf/Sother.jpg_220x220.jpg";
+            QVERIFY(store.load());
+            QVERIFY(store.add("LP1", {}, {}, "LP1"));
+            Mail::apply(store, {n}, QDateTime::currentDateTime());
+            QVERIFY(store.parcels()[store.indexOf("LP1")].toObject().value("image").toString().endsWith("item.png"));
+        }
+
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"));
+        auto parcel = [&](const QString &number) {
+            for (const auto &p : backend.parcels())
+                if (p.toMap().value("number") == number)
+                    return p.toMap();
+            return QVariantMap();
+        };
+        QTRY_VERIFY(!parcel("LP1").value("imageFile").toString().isEmpty());
+        const QString file = QUrl(parcel("LP1").value("imageFile").toString()).toLocalFile();
+        QVERIFY(QFile::exists(file));
+        QVERIFY(QFileInfo(file).absolutePath() == dir.filePath("images"));
+        QVERIFY(!parcel("LP2").contains("imageFile"));
+        QVERIFY(!parcel("LP3").contains("imageFile"));
+
+        // A removed parcel's picture goes at the next start.
+        backend.remove("LP1");
+        Backend restarted(path, dir.filePath("claude"), dir.filePath("parcel"));
+        QVERIFY(!QFile::exists(file));
     }
 
     void mailReadsIHerbEmails() {

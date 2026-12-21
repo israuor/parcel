@@ -28,6 +28,8 @@ ApplicationWindow {
     // The main view or the archive: which list the left pane shows.
     property bool showArchive: false
     readonly property var currentList: showArchive ? backend.archived : backend.parcels
+    // Rows keep a picture's space when any parcel in the list has one.
+    readonly property bool listHasPictures: currentList.some(p => !!p.imageFile)
     onShowArchiveChanged: select(0)
     readonly property var selected: {
         const list = win.showArchive ? backend.archived : backend.parcels
@@ -331,8 +333,32 @@ ApplicationWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: win.statusColor(row.modelData.status)
                             }
-                            ColumnLayout {
+                            // The item's picture, from the shop's email.
+                            Rectangle {
+                                id: thumb
+                                objectName: "thumbnail"
+                                visible: win.listHasPictures
+                                width: visible ? 40 : 0
+                                height: 40
+                                radius: Math.min(4, theme.radius)
+                                color: row.modelData.imageFile ? "white" : Qt.rgba(win.muted.r, win.muted.g, win.muted.b, 0.12)
+                                clip: true
                                 anchors.left: dot.right
+                                anchors.leftMargin: visible ? 10 : 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    source: row.modelData.imageFile || ""
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    smooth: true
+                                    sourceSize.width: 80
+                                    sourceSize.height: 80
+                                }
+                            }
+                            ColumnLayout {
+                                anchors.left: thumb.right
                                 anchors.right: parent.right
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 12
@@ -393,40 +419,68 @@ ApplicationWindow {
                         spacing: 10
                         visible: win.selected !== null
 
-                        Label {
-                            objectName: "detailName"
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: win.selected ? (win.selected.name || win.selected.number) : ""
-                            font.pixelSize: 26
-                            font.bold: true
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: !win.selected ? "" : !win.isOrder(win.selected) ? win.selected.number
-                                  : win.selected.source === "amazon" ? qsTr("Amazon order %1").arg(win.selected.order)
-                                  : win.selected.source === "iherb" ? qsTr("iHerb order %1").arg(win.selected.order)
-                                  : qsTr("AliExpress order %1").arg(win.selected.order)
-                            font.family: "monospace"
-                            color: win.muted
-                            elide: Text.ElideRight
-                        }
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Chip {
-                                text: win.selected ? (win.selected.unshipped ? qsTr("Not shipped yet") : win.statusText(win.selected.status)) : ""
-                                tint: win.selected ? win.statusColor(win.selected.status) : win.muted
+                            spacing: 18
+                            Rectangle {
+                                objectName: "detailImage"
+                                visible: !!(win.selected && win.selected.imageFile)
+                                Layout.preferredWidth: 96
+                                Layout.preferredHeight: 96
+                                Layout.alignment: Qt.AlignTop
+                                radius: Math.min(6, theme.radius)
+                                color: "white"
+                                clip: true
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    source: win.selected && win.selected.imageFile ? win.selected.imageFile : ""
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    smooth: true
+                                    sourceSize.width: 192
+                                    sourceSize.height: 192
+                                }
                             }
-                            Chip { text: win.selected ? win.sourceText(win.selected.source) : "" }
-                            Chip {
-                                visible: !!(win.selected && win.selected.carrier)
-                                text: win.selected && win.selected.carrier ? win.selected.carrier : ""
-                            }
-                            Chip {
-                                visible: !!(win.selected && win.selected.eta)
-                                text: win.selected && win.selected.eta ? qsTr("Expected %1").arg(win.selected.eta) : ""
-                                tint: theme.accent
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Label {
+                                    objectName: "detailName"
+                                    Layout.fillWidth: true
+                                    text: win.selected ? (win.selected.name || win.selected.number) : ""
+                                    font.pixelSize: 26
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: !win.selected ? "" : !win.isOrder(win.selected) ? win.selected.number
+                                          : win.selected.source === "amazon" ? qsTr("Amazon order %1").arg(win.selected.order)
+                                          : win.selected.source === "iherb" ? qsTr("iHerb order %1").arg(win.selected.order)
+                                          : qsTr("AliExpress order %1").arg(win.selected.order)
+                                    font.family: "monospace"
+                                    color: win.muted
+                                    elide: Text.ElideRight
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Chip {
+                                        text: win.selected ? (win.selected.unshipped ? qsTr("Not shipped yet") : win.statusText(win.selected.status)) : ""
+                                        tint: win.selected ? win.statusColor(win.selected.status) : win.muted
+                                    }
+                                    Chip { text: win.selected ? win.sourceText(win.selected.source) : "" }
+                                    Chip {
+                                        visible: !!(win.selected && win.selected.carrier)
+                                        text: win.selected && win.selected.carrier ? win.selected.carrier : ""
+                                    }
+                                    Chip {
+                                        visible: !!(win.selected && win.selected.eta)
+                                        text: win.selected && win.selected.eta ? qsTr("Expected %1").arg(win.selected.eta) : ""
+                                        tint: theme.accent
+                                    }
+                                }
                             }
                         }
                         Label {

@@ -195,7 +195,7 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
             static const char *kinds[] = {"none", "ordered", "shipped", "package", "cancelled"};
             out << "Subject: " << subject << "\nKind: " << kinds[n.kind] << "\nOrders: " << n.orders.join(", ")
                 << "\nNumber: " << n.number << "\nName: " << n.name << "\nStatus: " << n.status
-                << "\nSummary: " << n.summary << "\nCarrier: " << n.carrier << "\nExpected: " << n.eta << "\nLink: " << n.link << "\n";
+                << "\nSummary: " << n.summary << "\nCarrier: " << n.carrier << "\nExpected: " << n.eta << "\nLink: " << n.link << "\nImage: " << n.image << "\n";
             return 0;
         }
         err << "parcel: mail takes connect, disconnect, status, show <id> or html <id>\n" << usage;
