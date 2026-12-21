@@ -81,7 +81,22 @@ bool Store::add(const QString &number, const QString &name, const QString &sourc
     const QString n = normalized(number);
     if (n.isEmpty())
         return false;
-    const int at = indexOf(n);
+    int at = indexOf(n);
+    // The order has shipped: its tracking number replaces the order number
+    // it waited under, keeping its name and when it was added.
+    if (at < 0 && !order.isEmpty()) {
+        for (int i = 0; i < m_parcels.size(); ++i) {
+            QJsonObject waiting = m_parcels[i].toObject();
+            if (waiting.value("unshipped").toBool() && waiting.value("order").toString() == order) {
+                waiting.insert("number", n);
+                waiting.remove("unshipped");
+                waiting.remove("summary");
+                m_parcels[i] = waiting;
+                at = i;
+                break;
+            }
+        }
+    }
     QJsonObject parcel = at >= 0 ? m_parcels[at].toObject() : QJsonObject{{"number", n}, {"status", "pending"}};
     // Keep a name the user typed over one a shop page suggests later.
     if (!name.trimmed().isEmpty() && (at < 0 || parcel.value("name").toString().isEmpty()))
@@ -96,6 +111,23 @@ bool Store::add(const QString &number, const QString &name, const QString &sourc
     } else {
         m_parcels[at] = parcel;
     }
+    return true;
+}
+
+bool Store::addOrder(const QString &order, const QString &name, const QString &source) {
+    const QString n = normalized(order);
+    if (n.isEmpty())
+        return false;
+    for (const auto &value : m_parcels)
+        if (value.toObject().value("number").toString() == n || value.toObject().value("order").toString() == order)
+            return true;
+    QJsonObject parcel{{"number", n}, {"order", order}, {"status", "pending"}, {"unshipped", true},
+                       {"added", QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    if (!name.trimmed().isEmpty())
+        parcel.insert("name", name.trimmed());
+    if (!source.isEmpty())
+        parcel.insert("source", source);
+    m_parcels.append(parcel);
     return true;
 }
 

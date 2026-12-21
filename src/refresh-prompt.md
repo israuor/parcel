@@ -8,8 +8,11 @@ Rules, always:
 
 Steps:
 1. Run `{{PARCEL}} list --json` to see what is tracked already. Parcels with "archived": true are done: never update, add again or look them up, even when a shop still lists their order. Then run `{{PARCEL}} removed --json`: the user removed those numbers and orders, so leave them out entirely.
-2. AliExpress: open https://www.aliexpress.com/p/order/index.html. Look at orders from the last 90 days that have shipped. Don't add an order that is already delivered and isn't in the list. For each shipped order that isn't in the list yet, open its tracking page and read the tracking number and carrier. Parcels already in the list with "tracker": "cainiao" get their tracking from Cainiao by themselves after you finish: don't look them up.
-3. Every parcel in the list without "tracker": "cainiao" that isn't delivered or archived. Parcels come to Israel, so try Israel Post first:
+2. AliExpress: open https://www.aliexpress.com/p/order/index.html and look at orders from the last 90 days, in every tab that lists them (such as "Processing" and "Processed" / "Shipped"). Don't add an order that is already delivered and isn't in the list.
+   - Orders not shipped yet that aren't in the list: add each with `{{PARCEL}} order <ORDER ID> --name "<short item name, 2-5 English words>"`.
+   - Shipped orders that aren't in the list, or are in it with "unshipped": true: open the order's tracking page, read the tracking number and carrier, and add it (step 4). Adding it with the same --order replaces the waiting entry.
+   - An order in the list with "unshipped": true that AliExpress now shows as cancelled, closed or refunded: `{{PARCEL}} remove <ORDER ID>`. Parcels already in the list with "tracker": "cainiao" get their tracking from Cainiao by themselves after you finish: don't look them up.
+3. Every parcel in the list without "tracker": "cainiao" that isn't delivered, archived or "unshipped". Parcels come to Israel, so try Israel Post first:
    a. Open https://doar.israelpost.co.il/deliverytracking, type the tracking number into its tracking field, and read the status and events (the page may be in Hebrew: write what you record in English). Skip this step for numbers that clearly belong to a courier, such as UPS (1Z…), DHL Express, FedEx or Aramex.
    b. If Israel Post has nothing, or shows a captcha, open https://parcelsapp.com/en/tracking/<NUMBER>.
    c. If that has nothing either, try https://t.17track.net/en#nums=<NUMBER>.

@@ -67,6 +67,16 @@ ApplicationWindow {
     }
     Component.onCompleted: select(0)
 
+    // An order not shipped yet has no tracking page: open the order instead.
+    function openSelected() {
+        if (!selected)
+            return
+        if (selected.unshipped)
+            backend.openOrder(selected.order)
+        else
+            backend.openTracking(selected.number)
+    }
+
     // Archives the selected parcel, or restores it in the archive, and keeps
     // the selection on the row below it.
     function toggleArchive() {
@@ -121,7 +131,7 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: !win.typing && backend.refreshing; onActivated: backend.cancelRefresh() }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.select(parcelList.currentIndex - 1) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.select(parcelList.currentIndex + 1) }
-    Shortcut { sequence: "O"; enabled: !win.typing && win.selected !== null; onActivated: backend.openTracking(win.selected.number) }
+    Shortcut { sequence: "O"; enabled: !win.typing && win.selected !== null; onActivated: win.openSelected() }
     Shortcut { sequence: "C"; enabled: !win.typing && win.selected !== null; onActivated: backend.copy(win.selected.number) }
     Shortcut { sequence: "E"; enabled: !win.typing && win.selected !== null; onActivated: win.toggleArchive() }
     Shortcut { sequence: "Tab"; enabled: !win.typing; onActivated: win.showArchive = !win.showArchive }
@@ -317,7 +327,8 @@ ApplicationWindow {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: row.modelData.summary || win.statusText(row.modelData.status)
+                                    text: row.modelData.unshipped ? qsTr("Not shipped yet")
+                                          : row.modelData.summary || win.statusText(row.modelData.status)
                                     color: win.muted
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
@@ -326,7 +337,7 @@ ApplicationWindow {
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: win.select(row.index)
-                                onDoubleClicked: backend.openTracking(row.modelData.number)
+                                onDoubleClicked: { win.select(row.index); win.openSelected() }
                             }
                         }
                     }
@@ -373,7 +384,7 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: win.selected ? win.selected.number : ""
+                            text: !win.selected ? "" : win.selected.unshipped ? qsTr("AliExpress order %1").arg(win.selected.order) : win.selected.number
                             font.family: "monospace"
                             color: win.muted
                             elide: Text.ElideRight
@@ -382,7 +393,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 8
                             Chip {
-                                text: win.selected ? win.statusText(win.selected.status) : ""
+                                text: win.selected ? (win.selected.unshipped ? qsTr("Not shipped yet") : win.statusText(win.selected.status)) : ""
                                 tint: win.selected ? win.statusColor(win.selected.status) : win.muted
                             }
                             Chip { text: win.selected ? win.sourceText(win.selected.source) : "" }
@@ -485,8 +496,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 8
                             AccentButton {
-                                text: qsTr("Open tracking page")
-                                onClicked: backend.openTracking(win.selected.number)
+                                text: win.selected && win.selected.unshipped ? qsTr("Open order") : qsTr("Open tracking page")
+                                onClicked: win.openSelected()
                             }
                             Button {
                                 text: qsTr("Copy number")
@@ -628,7 +639,7 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Find new orders with Claude in Chrome") },
                     { keys: "Esc", action: qsTr("Stop the refresh") },
                     { keys: "↑ ↓", action: qsTr("Pick a parcel") },
-                    { keys: "O", action: qsTr("Open the tracking page") },
+                    { keys: "O", action: qsTr("Open the tracking page, or the order") },
                     { keys: "C", action: qsTr("Copy the tracking number") },
                     { keys: "E", action: qsTr("Archive or restore the parcel") },
                     { keys: "Tab", action: qsTr("Switch between parcels and the archive") },

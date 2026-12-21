@@ -319,6 +319,46 @@ private slots:
         QVERIFY(backend.error().contains("Cainiao"));
     }
 
+    void unshippedOrdersWaitForTheirTrackingNumber() {
+        QTemporaryDir dir;
+        qputenv("PARCEL_DATA", dir.filePath("parcels.json").toUtf8());
+        auto run = [](const QStringList &arguments) {
+            QString out, err;
+            QTextStream o(&out), e(&err);
+            return Cli::run(arguments, o, e);
+        };
+        QCOMPARE(run({"order", "8200111", "--name", "Desk lamp"}), 0);
+        QCOMPARE(run({"order", "8200111", "--name", "Again"}), 0);
+        Store store(dir.filePath("parcels.json"));
+        QVERIFY(store.load());
+        QCOMPARE(store.parcels().size(), 1);
+        QJsonObject waiting = store.parcels().first().toObject();
+        QVERIFY(waiting.value("unshipped").toBool());
+        QCOMPARE(waiting.value("source").toString(), QString("aliexpress"));
+
+        // Cainiao isn't asked about an order number.
+        Backend backend(dir.filePath("parcels.json"), dir.filePath("claude"), dir.filePath("parcel"),
+                        QUrl::fromLocalFile(dir.filePath("nowhere")).toString());
+        backend.updateTracking();
+        QVERIFY(!backend.updating());
+
+        // Shipped: the tracking number takes the order's place.
+        QCOMPARE(run({"add", "LP777", "--source", "aliexpress", "--order", "8200111"}), 0);
+        QVERIFY(store.load());
+        QCOMPARE(store.parcels().size(), 1);
+        const QJsonObject shipped = store.parcels().first().toObject();
+        QCOMPARE(shipped.value("number").toString(), QString("LP777"));
+        QCOMPARE(shipped.value("name").toString(), QString("Desk lamp"));
+        QVERIFY(!shipped.contains("unshipped"));
+        QCOMPARE(shipped.value("added").toString(), waiting.value("added").toString());
+
+        // A removed order stays out.
+        QCOMPARE(run({"order", "8200222", "--name", "Chair"}), 0);
+        QCOMPARE(run({"remove", "8200222"}), 0);
+        QCOMPARE(run({"order", "8200222", "--name", "Chair"}), 1);
+        qunsetenv("PARCEL_DATA");
+    }
+
     void storeRefusesABrokenFile() {
         QTemporaryDir dir;
         QVERIFY(write(dir.filePath("parcels.json"), "{ not json"));
@@ -441,6 +481,7 @@ private slots:
         QVERIFY(recorded.contains("--chrome\n"));
         QVERIFY(recorded.contains("Bash(/opt/parcel *)"));
         QVERIFY(recorded.contains("dontAsk"));
+        QVERIFY(recorded.contains("--model\nsonnet\n"));
         QVERIFY(recorded.contains("/opt/parcel list --json"));
         QVERIFY(!recorded.contains("amazon"));
         // Israel Post comes before the general trackers.

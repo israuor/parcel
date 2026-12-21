@@ -52,6 +52,7 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void cancelRefresh();
     Q_INVOKABLE void openTracking(const QString &number) const;
+    Q_INVOKABLE void openOrder(const QString &order) const;
     Q_INVOKABLE void copy(const QString &text) const;
     // Each refresh writes what Claude did to refresh.log beside the data
     // (the one before it is kept as refresh.log.1); this opens it.

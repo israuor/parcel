@@ -158,7 +158,8 @@ void Backend::updateTracking() {
     QStringList numbers;
     for (const auto &value : m_parcels) {
         const QVariantMap parcel = value.toMap();
-        if (parcel.value("status").toString() != "delivered")
+        // An order not shipped yet has no tracking number to ask about.
+        if (parcel.value("status").toString() != "delivered" && !parcel.value("unshipped").toBool())
             numbers << parcel.value("number").toString();
     }
     if (numbers.isEmpty())
@@ -229,6 +230,9 @@ QStringList Backend::refreshArguments() const {
     return {"-p", refreshPrompt(),
             "--chrome",
             "--no-session-persistence",
+            // Reading a few pages doesn't need the user's default model,
+            // which may be the most expensive one.
+            "--model", "sonnet",
             "--output-format", "stream-json", "--verbose",
             // Nothing runs unasked: Claude may use the browser and this
             // app's own command, and every other tool is refused.
@@ -282,6 +286,10 @@ void Backend::readOutput() {
         const QJsonObject event = QJsonDocument::fromJson(m_buffer.left(end)).object();
         m_buffer.remove(0, end + 1);
         const QString type = event.value("type").toString();
+        if (type == "system" && event.value("subtype") == "init") {
+            log("Model: " + event.value("model").toString());
+            continue;
+        }
         if (type == "result") {
             m_result = event.value("result").toString().trimmed();
             log(QStringLiteral("Result (%1, %2 s, $%3): %4")
@@ -357,6 +365,10 @@ void Backend::finished(int exitCode, QProcess::ExitStatus status) {
 
 void Backend::openTracking(const QString &number) const {
     QDesktopServices::openUrl(QUrl("https://parcelsapp.com/en/tracking/" + QUrl::toPercentEncoding(number)));
+}
+
+void Backend::openOrder(const QString &order) const {
+    QDesktopServices::openUrl(QUrl("https://www.aliexpress.com/p/order/detail.html?orderId=" + QUrl::toPercentEncoding(order)));
 }
 
 QString Backend::logPath() const {

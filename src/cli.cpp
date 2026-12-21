@@ -16,6 +16,7 @@ const char *usage =
     "Usage: parcel [open]\n"
     "       parcel list [--json]\n"
     "       parcel add <number> [--name TEXT] [--source manual|aliexpress] [--order ID]\n"
+    "       parcel order <order id> [--name TEXT] [--source aliexpress]   an order not shipped yet\n"
     "       parcel update <number> [--status pending|transit|pickup|delivered|problem]\n"
     "                     [--summary TEXT] [--carrier TEXT] [--eta TEXT] [--name TEXT]\n"
     "                     [--events JSON-ARRAY]\n"
@@ -158,6 +159,16 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
             store.forget(number);
         if (!store.add(number, p.options.value("name"), source, p.options.value("order"))) {
             err << "parcel: empty tracking number\n";
+            return 1;
+        }
+    } else if (command == "order") {
+        const QString source = p.options.value("source", "aliexpress");
+        if (store.wasRemoved(number, number)) {
+            err << "parcel: order " << number << " was removed by the user; leave it out\n";
+            return 1;
+        }
+        if (!store.addOrder(number, p.options.value("name"), source)) {
+            err << "parcel: empty order number\n";
             return 1;
         }
     } else if (command == "update") {

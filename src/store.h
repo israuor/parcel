@@ -32,6 +32,10 @@ public:
     // Sets the given fields of a parcel (status, summary, carrier, name,
     // events, …) and stamps it as updated now.
     bool update(const QString &number, const QJsonObject &fields);
+    // An order the shop hasn't shipped: tracked under its order number,
+    // marked "unshipped", until add() is given a tracking number for the
+    // same order and takes its place.
+    bool addOrder(const QString &order, const QString &name, const QString &source);
     // Removes a parcel and remembers its number and order, so a refresh
     // doesn't bring it back from the shop's order list.
     bool remove(const QString &number);
