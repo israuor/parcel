@@ -263,6 +263,8 @@ void Backend::refresh() {
     m_log.setFileName(logPath());
     if (m_log.open(QIODevice::WriteOnly | QIODevice::Text))
         log("Refresh started: " + m_claude);
+    // claude -p waits three seconds for input on stdin unless it has none.
+    m_process.setStandardInputFile(QProcess::nullDevice());
     m_process.start(m_claude, refreshArguments());
 }
 
