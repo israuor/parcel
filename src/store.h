@@ -1,0 +1,44 @@
+#pragma once
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+
+// The tracked parcels, kept in one JSON file that the window and the command
+// line (which Claude drives during a refresh) both read and write. Every
+// change reads the file first and saves it atomically, so the two never
+// overwrite each other's work.
+class Store {
+public:
+    // Tests and agents can point it elsewhere with PARCEL_DATA.
+    static QString defaultPath();
+
+    explicit Store(const QString &path = defaultPath()) : m_path(path) {}
+
+    QString path() const { return m_path; }
+
+    // Reads the file; a missing file is an empty list, a broken one an error.
+    bool load(QString *error = nullptr);
+    bool save(QString *error = nullptr) const;
+
+    QJsonArray parcels() const { return m_parcels; }
+    QString lastRefresh() const { return m_lastRefresh; }
+    void setLastRefresh(const QString &when) { m_lastRefresh = when; }
+
+    int indexOf(const QString &number) const;
+    // Adds a parcel, or fills in the name, source and order of one already
+    // there. Returns false only for an empty number.
+    bool add(const QString &number, const QString &name, const QString &source, const QString &order);
+    // Sets the given fields of a parcel (status, summary, carrier, name,
+    // events, …) and stamps it as updated now.
+    bool update(const QString &number, const QJsonObject &fields);
+    bool remove(const QString &number);
+
+    static QString normalized(const QString &number);
+    static const QStringList &statuses();
+
+private:
+    QString m_path;
+    QJsonArray m_parcels;
+    QString m_lastRefresh;
+};

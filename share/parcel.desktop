@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Parcel
+Keywords=package;tracking;shipment;aliexpress;amazon;
+Comment=Track parcels from AliExpress, Amazon and any carrier
+Comment[da]=Følg pakker fra AliExpress, Amazon og alle fragtfirmaer
+Exec=parcel
+Icon=parcel
+Terminal=false
+Categories=Utility;
+StartupWMClass=parcel
