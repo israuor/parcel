@@ -430,6 +430,8 @@ private slots:
         QVERIFY(recorded.contains("dontAsk"));
         QVERIFY(recorded.contains("/opt/parcel list --json"));
         QVERIFY(!recorded.contains("amazon"));
+        // Israel Post comes before the general trackers.
+        QVERIFY(recorded.indexOf("doar.israelpost.co.il") < recorded.indexOf("parcelsapp.com"));
         QVERIFY(!recorded.contains("{{PARCEL}}"));
     }
 
