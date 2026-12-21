@@ -222,15 +222,15 @@ private slots:
 
     void mailReadsAliExpressEmails() {
         const QDateTime when = QDateTime::currentDateTime();
-        Mail::Notice n = Mail::read("Order 1124674187796251: order confirmed", orderHtml.arg("1124674187796251"), when);
+        Mail::Notice n = Mail::read("Order 8100000000000011: order confirmed", orderHtml.arg("8100000000000011"), when);
         QCOMPARE(n.kind, Mail::Notice::Ordered);
-        QCOMPARE(n.orders, QStringList{"1124674187796251"});
+        QCOMPARE(n.orders, QStringList{"8100000000000011"});
         QCOMPARE(n.name, QString("Roborock Dust Bag"));
 
-        n = Mail::read("Package DSVPH006864793: in your country/region", packageHtml.arg("1124524261106251%2C1124524261116251"), when);
+        n = Mail::read("Package DSVPH000000001: in your country/region", packageHtml.arg("8100000000000022%2C8100000000000033"), when);
         QCOMPARE(n.kind, Mail::Notice::Package);
-        QCOMPARE(n.number, QString("DSVPH006864793"));
-        QCOMPARE(n.orders, (QStringList{"1124524261106251", "1124524261116251"}));
+        QCOMPARE(n.number, QString("DSVPH000000001"));
+        QCOMPARE(n.orders, (QStringList{"8100000000000022", "8100000000000033"}));
         QCOMPARE(n.status, QString("transit"));
         QCOMPARE(n.summary, QString("In your country/region"));
         QCOMPARE(n.name, QString("Honda Steering Wheel Emblem Badge"));
@@ -238,14 +238,14 @@ private slots:
         QCOMPARE(Mail::shortName("1pcs 3D ABS high quality for cars..."), QString("3D ABS"));
         QCOMPARE(Mail::shortName("Hi Vis Reflective Safety T Shirt Men..."), QString("Hi Vis Reflective Safety T Shirt"));
 
-        n = Mail::read("Package RS1280990946Y is ready for pickup", packageHtml.arg("1"), when);
+        n = Mail::read("Package RS000000001IL is ready for pickup", packageHtml.arg("1"), when);
         QCOMPARE(n.status, QString("pickup"));
         QCOMPARE(n.summary, QString("Ready for pickup"));
         QCOMPARE(Mail::read("Package LP1 has an update", {}, when).summary, QString());
 
-        QCOMPARE(Mail::read("Order 3025409346446251 has shipped", {}, when).kind, Mail::Notice::Shipped);
-        QCOMPARE(Mail::read("Order 3025409346446251: order cancelled", {}, when).kind, Mail::Notice::Cancelled);
-        QCOMPARE(Mail::read("Order 8006065466536251 has been finished", {}, when).kind, Mail::Notice::None);
+        QCOMPARE(Mail::read("Order 8100000000000044 has shipped", {}, when).kind, Mail::Notice::Shipped);
+        QCOMPARE(Mail::read("Order 8100000000000044: order cancelled", {}, when).kind, Mail::Notice::Cancelled);
+        QCOMPARE(Mail::read("Order 8100000000000055 has been finished", {}, when).kind, Mail::Notice::None);
         QCOMPARE(Mail::read("You have a message from a seller!", {}, when).kind, Mail::Notice::None);
         QCOMPARE(Mail::read("Your delayed delivery coupon code", {}, when).kind, Mail::Notice::None);
     }
@@ -303,6 +303,95 @@ private slots:
         QCOMPARE(store.parcels()[store.indexOf("LP100")].toObject().value("status").toString(), QString("pickup"));
     }
 
+    void mailReadsAmazonEmails() {
+        // Made up, in the shape Amazon sends: the tracking page hides in a
+        // redirect link, and no carrier tracking number appears anywhere.
+        const QString shipped = R"(<div>Your package was shipped!</div><div>Arriving March 5</div>
+          <div>Order #</div><div>&#x202b;111-0000001-1234567</div>
+          <a href="https://www.amazon.com/gp/r.html?C=X&amp;U=https%3A%2F%2Fwww.amazon.com%2Fprogress-tracker%2Fpackage%3F_encoding%3DUTF8%26orderId%3D111-0000001-1234567%26packageIndex%3D0%26shipmentId%3DAbC123xYz%26ref_%3Dx">Track package</a>)";
+        const QDateTime when = QDateTime::currentDateTime();
+        Mail::Notice n = Mail::read("Shipped: \"5.11 Tactical Men's Apex...\"", shipped, when, "Amazon.com <shipment-tracking@amazon.com>");
+        QCOMPARE(n.shop, QString("amazon"));
+        QCOMPARE(n.kind, Mail::Notice::Shipped);
+        QCOMPARE(n.orders, QStringList{"111-0000001-1234567"});
+        QCOMPARE(n.name, QString("5.11 Tactical Men's Apex"));
+        QCOMPARE(n.eta, QString("March 5"));
+        QCOMPARE(n.status, QString("transit"));
+        QCOMPARE(n.link, QString("https://www.amazon.com/progress-tracker/package?orderId=111-0000001-1234567&shipmentId=AbC123xYz&packageIndex=0"));
+
+        n = Mail::read("Your Amazon.com order of \"FallTech Iron...\" and 2 more items.",
+                       "<td>Your package will arrive by</td><td>Thursday, June 26</td><td>Order # 114-0000002-7654321</td>", when);
+        QCOMPARE(n.kind, Mail::Notice::Ordered);
+        QCOMPARE(n.eta, QString("Thursday, June 26"));
+        QCOMPARE(n.orders, QStringList{"114-0000002-7654321"});
+        QCOMPARE(Mail::read("Your Amazon.com order of 2x \"Klein Tools...\" has shipped!", "114-0000002-7654321", when).kind,
+                 Mail::Notice::Shipped);
+        QCOMPARE(Mail::read("Refund on order 111-0000003-1111111", {}, when, "payments-messages@amazon.com").kind,
+                 Mail::Notice::Cancelled);
+        QCOMPARE(Mail::read("amazon.com: Sign-in", {}, when, "account-update@amazon.com").kind, Mail::Notice::None);
+    }
+
+    void amazonOrdersWaitForTheirTrackingNumber() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("parcels.json");
+        const QDateTime now = QDateTime::currentDateTime();
+        auto notice = [&](Mail::Notice::Kind kind, const QString &order, const QString &eta, int daysAgo) {
+            Mail::Notice n;
+            n.shop = "amazon";
+            n.kind = kind;
+            n.orders = {order};
+            n.name = "Cargo pants";
+            n.eta = eta;
+            n.when = now.addDays(-daysAgo);
+            if (kind == Mail::Notice::Shipped) {
+                n.status = "transit";
+                n.summary = "Shipped";
+                n.link = "https://www.amazon.com/progress-tracker/package?orderId=" + order;
+            }
+            return n;
+        };
+        {
+            Store store(path);
+            Mail::apply(store, {notice(Mail::Notice::Ordered, "111-1", "March 9", 3), notice(Mail::Notice::Ordered, "111-2", {}, 3),
+                                notice(Mail::Notice::Cancelled, "111-2", {}, 2)}, now);
+            QCOMPARE(store.parcels().size(), 1);
+            QJsonObject order = store.parcels()[0].toObject();
+            QCOMPARE(order.value("source").toString(), QString("amazon"));
+            QVERIFY(order.value("unshipped").toBool());
+            QVERIFY(order.value("untracked").toBool());
+            QCOMPARE(order.value("eta").toString(), QString("March 9"));
+
+            Mail::apply(store, {notice(Mail::Notice::Shipped, "111-1", "March 5", 1)}, now);
+            order = store.parcels()[0].toObject();
+            QVERIFY(!order.contains("unshipped"));
+            QVERIFY(order.value("untracked").toBool());
+            QCOMPARE(order.value("status").toString(), QString("transit"));
+            QCOMPARE(order.value("eta").toString(), QString("March 5"));
+            QVERIFY(order.value("link").toString().contains("111-1"));
+            QVERIFY(store.save());
+        }
+
+        // The user adds the carrier's number for the order: no second entry.
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"));
+        QVERIFY(backend.add("1Z999AA10123456784", "", "111-1"));
+        QCOMPARE(backend.parcels().size(), 1);
+        const QVariantMap tracked = backend.parcels().first().toMap();
+        QCOMPARE(tracked.value("number").toString(), QString("1Z999AA10123456784"));
+        QCOMPARE(tracked.value("order").toString(), QString("111-1"));
+        QCOMPARE(tracked.value("name").toString(), QString("Cargo pants"));
+        QCOMPARE(tracked.value("eta").toString(), QString("March 5"));
+        QVERIFY(!tracked.contains("untracked"));
+        QVERIFY(!tracked.contains("link"));
+
+        // Later emails about the order leave the tracked parcel alone.
+        Store store(path);
+        QVERIFY(store.load());
+        QVERIFY(store.update("1Z999AA10123456784", {{"status", "pickup"}}));
+        Mail::apply(store, {notice(Mail::Notice::Shipped, "111-1", "March 6", 0)}, now);
+        QCOMPARE(store.parcels().size(), 1);
+        QCOMPARE(store.parcels()[0].toObject().value("status").toString(), QString("pickup"));
+    }
+
     void updateReadsGmailThenCainiao() {
         QTemporaryDir dir;
         QVERIFY(QDir(dir.path()).mkpath("gmail/messages"));
@@ -311,9 +400,9 @@ private slots:
         const QDateTime when = QDateTime::currentDateTime().addDays(-1);
         QVERIFY(write(dir.filePath("gmail/messages.json"), R"({"messages":[{"id":"m2"},{"id":"m1"}]})"));
         QVERIFY(write(dir.filePath("gmail/messages/m1.json"),
-                      gmailMessage("m1", "Order 1124674187796251: order confirmed", orderHtml.arg("1124674187796251"), when)));
+                      gmailMessage("m1", "Order 8100000000000011: order confirmed", orderHtml.arg("8100000000000011"), when)));
         QVERIFY(write(dir.filePath("gmail/messages/m2.json"),
-                      gmailMessage("m2", "Package LP00001: left the departure region", packageHtml.arg("1124674187796251"), when.addSecs(60))));
+                      gmailMessage("m2", "Package LP00001: left the departure region", packageHtml.arg("8100000000000011"), when.addSecs(60))));
 
         Backend backend(dir.filePath("parcels.json"), dir.filePath("claude"), dir.filePath("parcel"),
                         QUrl::fromLocalFile(dir.filePath("cainiao")).toString(), QUrl::fromLocalFile(dir.filePath("gmail")).toString());
@@ -328,7 +417,7 @@ private slots:
         QCOMPARE(backend.parcels().size(), 1);
         const QVariantMap parcel = backend.parcels().first().toMap();
         QCOMPARE(parcel.value("number").toString(), QString("LP00001"));
-        QCOMPARE(parcel.value("order").toString(), QString("1124674187796251"));
+        QCOMPARE(parcel.value("order").toString(), QString("8100000000000011"));
         QCOMPARE(parcel.value("name").toString(), QString("Roborock Dust Bag"));
         // Then Cainiao, which knows the number by now.
         QCOMPARE(parcel.value("status").toString(), QString("pickup"));
@@ -559,7 +648,6 @@ private slots:
         QCOMPARE(run({"update", "RB123IL", "--events", "nope"}), 1);
         QCOMPARE(run({"update", "OTHER", "--status", "transit"}), 1);
         QCOMPARE(run({"add", "X1", "--source", "ebay"}), 1);
-        QCOMPARE(run({"add", "X1", "--source", "amazon"}), 1);
         QCOMPARE(run({"add", "X1", "--colour", "red"}), 1);
 
         QCOMPARE(run({"list", "--json"}, &out), 0);

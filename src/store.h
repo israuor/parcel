@@ -30,11 +30,13 @@ public:
     // there. Returns false only for an empty number.
     bool add(const QString &number, const QString &name, const QString &source, const QString &order);
     // Sets the given fields of a parcel (status, summary, carrier, name,
-    // events, …) and stamps it as updated now.
-    bool update(const QString &number, const QJsonObject &fields);
+    // events, …; null removes one) and stamps it as updated now, unless
+    // `stamp` is false.
+    bool update(const QString &number, const QJsonObject &fields, bool stamp = true);
     // An order the shop hasn't shipped: tracked under its order number,
     // marked "unshipped", until add() is given a tracking number for the
-    // same order and takes its place.
+    // same order and takes its place. Amazon orders stay under their order
+    // number after shipping too, marked "untracked", until then.
     bool addOrder(const QString &order, const QString &name, const QString &source);
     // Drops an order still waiting to ship (it shipped in another order's
     // package, or was cancelled), without remembering it as removed.

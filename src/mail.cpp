@@ -68,14 +68,14 @@ QString summaryOf(QString rest) {
 
 } // namespace
 
-QString Mail::shortName(const QString &title) {
+QString Mail::shortName(const QString &title, bool cutInWord) {
     QString text = title.simplified();
     // AliExpress cuts titles off, often mid-word: drop the cut word.
     const bool cut = text.endsWith("...") || text.endsWith(QChar(0x2026));
     if (cut) {
         text.chop(text.endsWith("...") ? 3 : 1);
         // "Bonnet Gri..." is cut in a word, "Emblem ..." after one.
-        if (!text.endsWith(' ') && text.contains(' '))
+        if (cutInWord && !text.endsWith(' ') && text.contains(' '))
             text = text.left(text.lastIndexOf(' '));
     }
     // Item titles are keyword lists: the start says what it is, without the
@@ -93,10 +93,89 @@ QString Mail::shortName(const QString &title) {
     return words.join(' ');
 }
 
-Mail::Notice Mail::read(const QString &subject, const QString &html, const QDateTime &when) {
+namespace {
+
+QStringList textsIn(const QString &html) {
+    QStringList texts;
+    static const QRegularExpression text(QStringLiteral(">([^<>]+)<"));
+    for (auto it = text.globalMatch(html); it.hasNext();) {
+        const QString t = QTextDocumentFragment::fromHtml(it.next().captured(1)).toPlainText().simplified();
+        if (!t.isEmpty())
+            texts << t;
+    }
+    return texts;
+}
+
+// "Arriving March 9", or "Your package will arrive by" and then the date.
+QString etaIn(const QStringList &texts) {
+    static const QRegularExpression arriving(QStringLiteral("^(?:Arriving:?|Your package will arrive by:?|Arrives:?)\\s*(.*)$"),
+                                             QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression date(QStringLiteral("\\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.? \\d|today|tomorrow"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    for (int i = 0; i < texts.size(); ++i) {
+        const auto match = arriving.match(texts[i]);
+        if (!match.hasMatch())
+            continue;
+        const QString eta = match.captured(1).isEmpty() ? texts.value(i + 1) : match.captured(1);
+        if (date.match(eta).hasMatch() && eta.size() < 50)
+            return eta;
+    }
+    return {};
+}
+
+Mail::Notice readAmazon(const QString &s, const QString &html, Mail::Notice notice) {
+    using Mail::Notice;
+    notice.shop = "amazon";
+    static const QRegularExpression orderId(QStringLiteral("\\b(\\d{3}-\\d{7}-\\d{7})\\b"));
+    const auto order = orderId.match(s).hasMatch() ? orderId.match(s) : orderId.match(html);
+    if (!order.hasMatch())
+        return notice;
+    notice.orders = {order.captured(1)};
+
+    static const QRegularExpression quoted(QStringLiteral("\"(.+?)\""));
+    const QString lower = s.toLower();
+    if (lower.contains("cancel") || lower.startsWith("refund")) {
+        notice.kind = Notice::Cancelled;
+        return notice;
+    }
+    if (lower.startsWith("ordered:") || (lower.startsWith("your amazon.com order of") && !lower.contains("shipped"))) {
+        notice.kind = Notice::Ordered;
+    } else if (lower.startsWith("shipped:") || lower.contains("has shipped")) {
+        notice.kind = Notice::Shipped;
+        notice.status = "transit";
+        notice.summary = QStringLiteral("Shipped");
+    } else if (lower.startsWith("out for delivery:")) {
+        notice.kind = Notice::Shipped;
+        notice.status = "transit";
+        notice.summary = QStringLiteral("Out for delivery");
+    } else if (lower.startsWith("delivered:")) {
+        notice.kind = Notice::Shipped;
+        notice.status = "delivered";
+        notice.summary = QStringLiteral("Delivered");
+    } else {
+        return notice;
+    }
+    notice.name = Mail::shortName(quoted.match(s).captured(1), false);
+    notice.eta = etaIn(textsIn(html));
+    // Amazon's tracking page for the shipment, from inside its redirect links.
+    const QString links = QUrl::fromPercentEncoding(html.toUtf8());
+    static const QRegularExpression shipment(QStringLiteral("shipmentId=([A-Za-z0-9]+)"));
+    static const QRegularExpression index(QStringLiteral("packageIndex=(\\d+)"));
+    if (const auto match = shipment.match(links); match.hasMatch())
+        notice.link = QStringLiteral("https://www.amazon.com/progress-tracker/package?orderId=%1&shipmentId=%2&packageIndex=%3")
+                          .arg(notice.orders.first(), match.captured(1), index.match(links).captured(1).isEmpty() ? "0" : index.match(links).captured(1));
+    return notice;
+}
+
+} // namespace
+
+Mail::Notice Mail::read(const QString &subject, const QString &html, const QDateTime &when, const QString &from) {
     Notice notice;
     notice.when = when;
     const QString s = subject.simplified();
+    if (from.contains("amazon.", Qt::CaseInsensitive) || s.contains("Amazon.com"))
+        return readAmazon(s, html, notice);
+    notice.shop = "aliexpress";
 
     static const QRegularExpression package(QStringLiteral("^Package ([A-Z0-9]{6,40})\\b(.*)$"));
     static const QRegularExpression order(QStringLiteral("\\border\\s+(?:no\\.\\s*)?([0-9]{10,20})\\b"),
@@ -140,6 +219,48 @@ int indexOfOrder(const QJsonArray &parcels, const QString &order, bool waitingOn
     return -1;
 }
 
+// An Amazon order is tracked under its order number, "untracked", until the
+// user adds the carrier's tracking number; until then its emails keep its
+// state, expected date and tracking page up to date.
+void applyAmazon(Store &store, const Mail::Notice &n, bool recent, const QSet<QString> &done) {
+    using Mail::Notice;
+    const QString order = n.orders.value(0);
+    if (order.isEmpty() || n.kind == Notice::None)
+        return;
+    if (n.kind == Notice::Cancelled) {
+        store.dropOrder(order);
+        return;
+    }
+    int at = indexOfOrder(store.parcels(), order, false);
+    if (at < 0) {
+        if (!recent || done.contains(order) || store.wasRemoved(order, order))
+            return;
+        store.addOrder(order, n.name, "amazon");
+        store.update(order, {{"untracked", true}}, false);
+        at = indexOfOrder(store.parcels(), order, false);
+    }
+    const QJsonObject parcel = store.parcels()[at].toObject();
+    const QString number = parcel.value("number").toString();
+    if (parcel.value("archived").toBool())
+        return;
+    store.add(number, n.name, {}, {});
+    // With the carrier's number added, Cainiao or a refresh tracks it.
+    if (!parcel.value("untracked").toBool())
+        return;
+    QJsonObject fields;
+    if (!n.eta.isEmpty())
+        fields.insert("eta", n.eta);
+    if (!n.link.isEmpty())
+        fields.insert("link", n.link);
+    if (n.kind == Notice::Shipped) {
+        fields.insert("unshipped", QJsonValue::Null);
+        fields.insert("status", n.status);
+        fields.insert("summary", n.summary);
+    }
+    if (!fields.isEmpty())
+        store.update(number, fields, n.kind == Notice::Shipped);
+}
+
 } // namespace
 
 int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int days) {
@@ -148,7 +269,7 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
     // What not to add: delivered or cancelled, as later emails tell.
     QSet<QString> done;
     for (const Notice &n : notices) {
-        if (n.kind == Notice::Package && n.status == "delivered") {
+        if ((n.kind == Notice::Package || n.kind == Notice::Shipped) && n.status == "delivered") {
             done.insert(n.number);
             for (const QString &order : n.orders)
                 done.insert(order);
@@ -164,6 +285,10 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
 
     for (const Notice &n : notices) {
         const bool recent = n.when.isValid() && n.when.daysTo(now) <= days;
+        if (n.shop == "amazon") {
+            applyAmazon(store, n, recent, done);
+            continue;
+        }
         switch (n.kind) {
         case Notice::None:
             break;
@@ -235,7 +360,9 @@ Gmail::Gmail(GoogleAuth *auth, const QString &apiBase, QObject *parent)
     : QObject(parent), m_auth(auth), m_base(apiBase) {}
 
 QString Gmail::query(int days) {
-    return QStringLiteral("from:transaction@notice.aliexpress.com newer_than:%1d").arg(days);
+    return QStringLiteral("from:(transaction@notice.aliexpress.com OR auto-confirm@amazon.com OR shipment-tracking@amazon.com"
+                          " OR order-update@amazon.com OR payments-messages@amazon.com) newer_than:%1d")
+        .arg(days);
 }
 
 QUrl Gmail::listUrl(const QString &pageToken) const {
@@ -292,9 +419,10 @@ QString bodyOf(const QJsonObject &part, const QString &type) {
     return {};
 }
 
-void readMessage(const QJsonObject &message, QString *subject, QString *html, QDateTime *when) {
+void readMessage(const QJsonObject &message, QString *subject, QString *html, QDateTime *when, QString *from) {
     const QJsonObject payload = message.value("payload").toObject();
     *subject = header(payload, "Subject");
+    *from = header(payload, "From");
     *html = bodyOf(payload, "text/html");
     if (html->isEmpty())
         *html = bodyOf(payload, "text/plain");
@@ -356,10 +484,10 @@ void Gmail::next(const QString &token) {
             finish(errorOf(reply, answer));
             return;
         }
-        QString subject, html;
+        QString subject, html, from;
         QDateTime when;
-        readMessage(answer, &subject, &html, &when);
-        m_read << Mail::read(subject, html, when);
+        readMessage(answer, &subject, &html, &when, &from);
+        m_read << Mail::read(subject, html, when, from);
         next(token);
     });
 }
@@ -375,7 +503,7 @@ void Gmail::finish(const QString &error) {
 void Gmail::fetch(const QString &id) {
     m_auth->withToken([this, id](const QString &token, const QString &error) {
         if (token.isEmpty()) {
-            emit fetched({}, {}, error);
+            emit fetched({}, {}, {}, error);
             return;
         }
         QNetworkReply *reply = m_network.get(request(messageUrl(id), token));
@@ -383,13 +511,13 @@ void Gmail::fetch(const QString &id) {
             reply->deleteLater();
             const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
             if (reply->error() != QNetworkReply::NoError) {
-                emit fetched({}, {}, errorOf(reply, answer));
+                emit fetched({}, {}, {}, errorOf(reply, answer));
                 return;
             }
-            QString subject, html;
+            QString subject, html, from;
             QDateTime when;
-            readMessage(answer, &subject, &html, &when);
-            emit fetched(subject, html, {});
+            readMessage(answer, &subject, &html, &when, &from);
+            emit fetched(subject, html, from, {});
         });
     });
 }

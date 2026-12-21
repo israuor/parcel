@@ -67,14 +67,19 @@ ApplicationWindow {
     }
     Component.onCompleted: select(0)
 
-    // An order not shipped yet has no tracking page: open the order instead.
+    // An order without a tracking number has no tracking page of its own:
+    // open the shop's page for it instead.
     function openSelected() {
-        if (!selected)
-            return
-        if (selected.unshipped)
-            backend.openOrder(selected.order)
-        else
-            backend.openTracking(selected.number)
+        if (selected)
+            backend.openParcel(selected)
+    }
+    // Tracked under its order number until a tracking number takes its place.
+    function isOrder(parcel) {
+        return !!(parcel && (parcel.unshipped || parcel.untracked))
+    }
+    function addTrackingNumber() {
+        if (isOrder(selected) && !showArchive)
+            addDialog.openFor(selected)
     }
 
     // Archives the selected parcel, or restores it in the archive, and keeps
@@ -108,6 +113,7 @@ ApplicationWindow {
     function sourceText(source) {
         switch (source) {
         case "aliexpress": return "AliExpress"
+        case "amazon": return "Amazon"
         default: return qsTr("Added by hand")
         }
     }
@@ -124,7 +130,8 @@ ApplicationWindow {
     readonly property bool typing: addDialog.opened || removeDialog.opened
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
-    Shortcut { sequence: "A"; enabled: !win.typing; onActivated: addDialog.open() }
+    Shortcut { sequence: "A"; enabled: !win.typing; onActivated: addDialog.openFor(null) }
+    Shortcut { sequence: "T"; enabled: !win.typing && win.isOrder(win.selected) && !win.showArchive; onActivated: win.addTrackingNumber() }
     Shortcut { sequence: "L"; enabled: !win.typing; onActivated: backend.openLog() }
     Shortcut { sequence: "U"; enabled: !win.typing && !backend.updating; onActivated: backend.updateTracking() }
     Shortcut { sequence: "R"; enabled: !win.typing && !backend.refreshing; onActivated: backend.refresh() }
@@ -233,7 +240,7 @@ ApplicationWindow {
                         flat: true
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
-                        onClicked: addDialog.open()
+                        onClicked: addDialog.openFor(null)
                     }
                     Button {
                         objectName: "gmailButton"
@@ -363,7 +370,7 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         color: win.muted
                         text: win.showArchive ? qsTr("Nothing archived yet.\nPress E on a delivered parcel to move it here.")
-                              : qsTr("No parcels yet.\nPress G to read your AliExpress orders from Gmail, R to have Claude fetch them, or A to add a tracking number.")
+                              : qsTr("No parcels yet.\nPress G to read your AliExpress and Amazon orders from Gmail, R to have Claude fetch AliExpress ones, or A to add a tracking number.")
                     }
                 }
 
@@ -395,7 +402,9 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: !win.selected ? "" : win.selected.unshipped ? qsTr("AliExpress order %1").arg(win.selected.order) : win.selected.number
+                            text: !win.selected ? "" : !win.isOrder(win.selected) ? win.selected.number
+                                  : win.selected.source === "amazon" ? qsTr("Amazon order %1").arg(win.selected.order)
+                                  : qsTr("AliExpress order %1").arg(win.selected.order)
                             font.family: "monospace"
                             color: win.muted
                             elide: Text.ElideRight
@@ -498,7 +507,9 @@ ApplicationWindow {
                             Label {
                                 anchors.centerIn: parent
                                 visible: events.count === 0
-                                text: win.showArchive ? qsTr("No tracking events.") : qsTr("No tracking events yet. Press U to update, or R to have Claude look.")
+                                text: win.showArchive ? qsTr("No tracking events.")
+                                      : win.selected && win.selected.untracked ? qsTr("No tracking number yet. When the carrier sends one, press T to add it.")
+                                      : qsTr("No tracking events yet. Press U to update, or R to have Claude look.")
                                 color: win.muted
                             }
                         }
@@ -507,10 +518,20 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 8
                             AccentButton {
-                                text: win.selected && win.selected.unshipped ? qsTr("Open order") : qsTr("Open tracking page")
+                                text: win.selected && !win.selected.link && win.isOrder(win.selected) ? qsTr("Open order") : qsTr("Open tracking page")
                                 onClicked: win.openSelected()
                             }
                             Button {
+                                objectName: "trackingNumberButton"
+                                visible: win.isOrder(win.selected) && !win.showArchive
+                                text: qsTr("Add tracking number")
+                                flat: true
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: win.addTrackingNumber()
+                            }
+                            Button {
+                                visible: !win.isOrder(win.selected)
                                 text: qsTr("Copy number")
                                 flat: true
                                 focusPolicy: Qt.NoFocus
@@ -546,7 +567,16 @@ ApplicationWindow {
         objectName: "addDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
-        title: qsTr("Add a parcel")
+        title: order ? qsTr("Tracking number for %1").arg(orderName) : qsTr("Add a parcel")
+        // The order the number is for, when there is one: the number takes
+        // its place instead of being listed beside it.
+        property string order: ""
+        property string orderName: ""
+        function openFor(parcel) {
+            order = parcel ? parcel.order : ""
+            orderName = parcel ? (parcel.name || parcel.order) : ""
+            open()
+        }
         Material.roundedScale: theme.radius
         background: Rectangle {
             color: theme.background
@@ -556,12 +586,12 @@ ApplicationWindow {
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: {
             numberField.text = ""
-            nameField.text = ""
+            nameField.text = addDialog.orderName && addDialog.orderName !== addDialog.order ? addDialog.orderName : ""
             numberField.forceActiveFocus()
         }
         onAccepted: {
             const number = numberField.text.trim()
-            if (backend.add(number, nameField.text.trim())) {
+            if (backend.add(number, nameField.text.trim(), addDialog.order)) {
                 win.showArchive = false
                 win.selectedNumber = number.replace(/\s/g, "").toUpperCase()
                 win.select(win.indexOfSelected())
@@ -646,8 +676,9 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "A", action: qsTr("Add a tracking number") },
-                    { keys: "U", action: qsTr("Update: AliExpress emails, then tracking from Cainiao") },
-                    { keys: "G", action: qsTr("Connect Gmail, to read AliExpress's emails") },
+                    { keys: "T", action: qsTr("Add the tracking number of the selected order") },
+                    { keys: "U", action: qsTr("Update: shop emails, then tracking from Cainiao") },
+                    { keys: "G", action: qsTr("Connect Gmail, to read AliExpress's and Amazon's emails") },
                     { keys: "R", action: qsTr("Find new orders with Claude in Chrome, if all else fails") },
                     { keys: "Esc", action: qsTr("Stop the refresh") },
                     { keys: "↑ ↓", action: qsTr("Pick a parcel") },

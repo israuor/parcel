@@ -51,7 +51,9 @@ public:
     bool mailConnecting() const { return m_google.connecting(); }
     GoogleAuth &google() { return m_google; }
 
-    Q_INVOKABLE bool add(const QString &number, const QString &name);
+    // With an order, the number replaces that order's entry (an order not
+    // shipped yet, or an Amazon order without a tracking number).
+    Q_INVOKABLE bool add(const QString &number, const QString &name, const QString &order = {});
     Q_INVOKABLE void remove(const QString &number);
     Q_INVOKABLE void archive(const QString &number, bool archived);
     // Reads new AliExpress emails, when Gmail is connected, then fetches
@@ -68,6 +70,9 @@ public:
     Q_INVOKABLE void cancelRefresh();
     Q_INVOKABLE void openTracking(const QString &number) const;
     Q_INVOKABLE void openOrder(const QString &order) const;
+    // The parcel's page: its shop's tracking page when an email gave one,
+    // the order while it has no tracking number, or else the tracking page.
+    Q_INVOKABLE void openParcel(const QVariantMap &parcel) const;
     Q_INVOKABLE void copy(const QString &text) const;
     // Each refresh writes what Claude did to refresh.log beside the data
     // (the one before it is kept as refresh.log.1); this opens it.

@@ -1,6 +1,6 @@
-// parcel — tracks parcels from AliExpress and any carrier: new orders from
-// AliExpress's emails in Gmail, tracking from Cainiao, and Claude in Chrome
-// on demand as the fallback.
+// parcel — tracks parcels from AliExpress, Amazon and any carrier: new orders
+// from the shops' emails in Gmail, tracking from Cainiao, and Claude in
+// Chrome on demand as the fallback.
 
 #include <QGuiApplication>
 #include <QIcon>

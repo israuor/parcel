@@ -83,13 +83,16 @@ bool Store::add(const QString &number, const QString &name, const QString &sourc
         return false;
     int at = indexOf(n);
     // The order has shipped: its tracking number replaces the order number
-    // it waited under, keeping its name and when it was added.
+    // it waited under, keeping its name, expected date and when it was added.
     if (at < 0 && !order.isEmpty()) {
         for (int i = 0; i < m_parcels.size(); ++i) {
             QJsonObject waiting = m_parcels[i].toObject();
-            if (waiting.value("unshipped").toBool() && waiting.value("order").toString() == order) {
+            if ((waiting.value("unshipped").toBool() || waiting.value("untracked").toBool())
+                && waiting.value("order").toString() == order) {
                 waiting.insert("number", n);
                 waiting.remove("unshipped");
+                waiting.remove("untracked");
+                waiting.remove("link");
                 waiting.remove("summary");
                 m_parcels[i] = waiting;
                 at = i;
@@ -142,15 +145,21 @@ bool Store::dropOrder(const QString &order) {
     return false;
 }
 
-bool Store::update(const QString &number, const QJsonObject &fields) {
+bool Store::update(const QString &number, const QJsonObject &fields, bool stamp) {
     const int at = indexOf(number);
     if (at < 0)
         return false;
     QJsonObject parcel = m_parcels[at].toObject();
-    for (auto it = fields.begin(); it != fields.end(); ++it)
-        if (it.key() != "number")
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        if (it.key() == "number")
+            continue;
+        if (it.value().isNull())
+            parcel.remove(it.key());
+        else
             parcel.insert(it.key(), it.value());
-    parcel.insert("updated", QDateTime::currentDateTime().toString(Qt::ISODate));
+    }
+    if (stamp)
+        parcel.insert("updated", QDateTime::currentDateTime().toString(Qt::ISODate));
     m_parcels[at] = parcel;
     return true;
 }

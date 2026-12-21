@@ -141,12 +141,12 @@ bool Backend::change(const std::function<bool(Store &)> &edit) {
     return true;
 }
 
-bool Backend::add(const QString &number, const QString &name) {
+bool Backend::add(const QString &number, const QString &name, const QString &order) {
     if (Store::normalized(number).isEmpty())
         return false;
     setError({});
     // Adding a number again brings it back from the archive.
-    return change([&](Store &store) { store.forget(number); return store.add(number, name, "manual", {}) && store.setArchived(number, false); });
+    return change([&](Store &store) { store.forget(number); return store.add(number, name, "manual", order) && store.setArchived(number, false); });
 }
 
 void Backend::remove(const QString &number) {
@@ -206,7 +206,7 @@ void Backend::updateTracking() {
         m_checkingMail = true;
         emit updatingChanged();
         if (!refreshing())
-            setProgress(tr("Reading AliExpress emails…"));
+            setProgress(tr("Reading shop emails…"));
         m_gmail.check(seenMail());
         return;
     }
@@ -256,8 +256,9 @@ bool Backend::fetchTracking() {
     QStringList numbers;
     for (const auto &value : m_parcels) {
         const QVariantMap parcel = value.toMap();
-        // An order not shipped yet has no tracking number to ask about.
-        if (parcel.value("status").toString() != "delivered" && !parcel.value("unshipped").toBool())
+        // An order without a tracking number has nothing to ask about.
+        if (parcel.value("status").toString() != "delivered" && !parcel.value("unshipped").toBool()
+            && !parcel.value("untracked").toBool())
             numbers << parcel.value("number").toString();
     }
     if (numbers.isEmpty())
@@ -467,6 +468,19 @@ void Backend::openTracking(const QString &number) const {
 
 void Backend::openOrder(const QString &order) const {
     QDesktopServices::openUrl(QUrl("https://www.aliexpress.com/p/order/detail.html?orderId=" + QUrl::toPercentEncoding(order)));
+}
+
+void Backend::openParcel(const QVariantMap &parcel) const {
+    const QString link = parcel.value("link").toString();
+    if (link.startsWith("https://"))
+        QDesktopServices::openUrl(QUrl(link));
+    else if (parcel.value("source") == "amazon" && (parcel.value("untracked").toBool() || parcel.value("unshipped").toBool()))
+        QDesktopServices::openUrl(QUrl("https://www.amazon.com/gp/your-account/order-details?orderID="
+                                       + QUrl::toPercentEncoding(parcel.value("order").toString())));
+    else if (parcel.value("unshipped").toBool())
+        openOrder(parcel.value("order").toString());
+    else
+        openTracking(parcel.value("number").toString());
 }
 
 QString Backend::logPath() const {

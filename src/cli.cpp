@@ -16,8 +16,8 @@ namespace {
 const char *usage =
     "Usage: parcel [open]\n"
     "       parcel list [--json]\n"
-    "       parcel add <number> [--name TEXT] [--source manual|aliexpress] [--order ID]\n"
-    "       parcel order <order id> [--name TEXT] [--source aliexpress]   an order not shipped yet\n"
+    "       parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon] [--order ID]\n"
+    "       parcel order <order id> [--name TEXT] [--source aliexpress|amazon]   an order not shipped yet\n"
     "       parcel update <number> [--status pending|transit|pickup|delivered|problem]\n"
     "                     [--summary TEXT] [--carrier TEXT] [--eta TEXT] [--name TEXT]\n"
     "                     [--events JSON-ARRAY]\n"
@@ -173,9 +173,11 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
             Gmail gmail(&backend.google());
             QEventLoop loop;
             QString subject, html, failure;
-            QObject::connect(&gmail, &Gmail::fetched, &loop, [&](const QString &s, const QString &h, const QString &e) {
+            QString from;
+            QObject::connect(&gmail, &Gmail::fetched, &loop, [&](const QString &s, const QString &h, const QString &f, const QString &e) {
                 subject = s;
                 html = h;
+                from = f;
                 failure = e;
                 loop.quit();
             });
@@ -189,11 +191,11 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
                 out << html;
                 return 0;
             }
-            const Mail::Notice n = Mail::read(subject, html, {});
+            const Mail::Notice n = Mail::read(subject, html, {}, from);
             static const char *kinds[] = {"none", "ordered", "shipped", "package", "cancelled"};
             out << "Subject: " << subject << "\nKind: " << kinds[n.kind] << "\nOrders: " << n.orders.join(", ")
                 << "\nNumber: " << n.number << "\nName: " << n.name << "\nStatus: " << n.status
-                << "\nSummary: " << n.summary << "\n";
+                << "\nSummary: " << n.summary << "\nExpected: " << n.eta << "\nLink: " << n.link << "\n";
             return 0;
         }
         err << "parcel: mail takes connect, disconnect, status, show <id> or html <id>\n" << usage;
@@ -219,7 +221,7 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
 
     if (command == "add") {
         const QString source = p.options.value("source", "manual");
-        if (!QStringList{"manual", "aliexpress"}.contains(source)) {
+        if (!QStringList{"manual", "aliexpress", "amazon"}.contains(source)) {
             err << "parcel: unknown source " << source << "\n";
             return 1;
         }
