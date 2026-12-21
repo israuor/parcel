@@ -308,6 +308,13 @@ private slots:
         QVERIFY(backend.parcels().isEmpty());
         QVERIFY(backend.add("AAA", "First"));
         QVERIFY(!backend.add(" ", "Empty"));
+        QVERIFY(backend.add("ZZZ", "Shoes", "amazon"));
+        QString source;
+        for (const auto &p : backend.parcels())
+            if (p.toMap().value("number") == "ZZZ")
+                source = p.toMap().value("source").toString();
+        QCOMPARE(source, QString("amazon"));
+        backend.remove("ZZZ");
 
         // Another process (a refresh) writes the file; the window follows.
         Store store(path);
@@ -345,6 +352,7 @@ private slots:
         QVERIFY(recorded.contains("Bash(/opt/parcel *)"));
         QVERIFY(recorded.contains("dontAsk"));
         QVERIFY(recorded.contains("/opt/parcel list --json"));
+        QVERIFY(recorded.contains("Don't open any Amazon site"));
         QVERIFY(!recorded.contains("{{PARCEL}}"));
     }
 

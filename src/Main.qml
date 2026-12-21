@@ -331,7 +331,7 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         color: win.muted
                         text: win.showArchive ? qsTr("Nothing archived yet.\nPress E on a delivered parcel to move it here.")
-                              : qsTr("No parcels yet.\nPress A to add a tracking number, or R to fetch your AliExpress and Amazon orders.")
+                              : qsTr("No parcels yet.\nPress R to fetch your AliExpress orders, or A to add a tracking number, such as one from Amazon.")
                     }
                 }
 
@@ -525,11 +525,12 @@ ApplicationWindow {
         onOpened: {
             numberField.text = ""
             nameField.text = ""
+            sourceBox.currentIndex = 0
             numberField.forceActiveFocus()
         }
         onAccepted: {
             const number = numberField.text.trim()
-            if (backend.add(number, nameField.text.trim())) {
+            if (backend.add(number, nameField.text.trim(), sourceBox.currentValue)) {
                 win.showArchive = false
                 win.selectedNumber = number.replace(/\s/g, "").toUpperCase()
                 win.select(win.indexOfSelected())
@@ -554,6 +555,21 @@ ApplicationWindow {
                 implicitWidth: 360
                 placeholderText: qsTr("Name (optional)")
                 onAccepted: addDialog.accept()
+            }
+            // Claude in Chrome can't open Amazon, so Amazon parcels are added
+            // here by their carrier's tracking number.
+            ComboBox {
+                id: sourceBox
+                objectName: "sourceBox"
+                implicitWidth: 360
+                Material.roundedScale: theme.radius
+                textRole: "text"
+                valueRole: "value"
+                model: [
+                    { text: qsTr("From another shop"), value: "manual" },
+                    { text: qsTr("From AliExpress"), value: "aliexpress" },
+                    { text: qsTr("From Amazon"), value: "amazon" }
+                ]
             }
         }
     }

@@ -120,12 +120,12 @@ bool Backend::change(const std::function<bool(Store &)> &edit) {
     return true;
 }
 
-bool Backend::add(const QString &number, const QString &name) {
+bool Backend::add(const QString &number, const QString &name, const QString &source) {
     if (Store::normalized(number).isEmpty())
         return false;
     setError({});
     // Adding a number again brings it back from the archive.
-    return change([&](Store &store) { return store.add(number, name, "manual", {}) && store.setArchived(number, false); });
+    return change([&](Store &store) { return store.add(number, name, source.isEmpty() ? "manual" : source, {}) && store.setArchived(number, false); });
 }
 
 void Backend::remove(const QString &number) {
