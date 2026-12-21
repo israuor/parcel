@@ -13,7 +13,7 @@ Steps:
    - Orders not shipped yet that aren't in the list: add each with `{{PARCEL}} order <ORDER ID> --name "<short item name, 2-5 English words>"`.
    - Shipped orders that aren't in the list, or are in it with "unshipped": true: open the order's tracking page, read the tracking number and carrier, and add it (step 4). Adding it with the same --order replaces the waiting entry.
    - An order in the list with "unshipped": true that AliExpress now shows as cancelled, closed or refunded: `{{PARCEL}} remove <ORDER ID>`. Parcels already in the list with "tracker": "cainiao" get their tracking from Cainiao by themselves after you finish: don't look them up.
-3. Every parcel in the list without "tracker": "cainiao" that isn't delivered, archived, "unshipped" or "untracked" (an Amazon order without a tracking number: leave those alone, Amazon's site is off limits). Parcels come to Israel, so try Israel Post first:
+3. Every parcel in the list without a "tracker" (Cainiao and iHerb track theirs by themselves) that isn't delivered, archived, "unshipped" or "untracked" (an Amazon order without a tracking number: leave those alone, Amazon's site is off limits). Parcels come to Israel, so try Israel Post first:
    a. Open https://doar.israelpost.co.il/deliverytracking, type the tracking number into its tracking field, and read the status and events (the page may be in Hebrew: write what you record in English). Skip this step for numbers that clearly belong to a courier, such as UPS (1Z…), DHL Express, FedEx or Aramex.
    b. If Israel Post has nothing, or shows a captcha, open https://parcelsapp.com/en/tracking/<NUMBER>.
    c. If that has nothing either, try https://t.17track.net/en#nums=<NUMBER>.

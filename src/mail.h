@@ -18,19 +18,23 @@ class Store;
 // - Amazon: "Ordered: …" and "Shipped: …" give the order, its expected date
 //   and a link to Amazon's tracking page, but never the carrier's tracking
 //   number: the order stays "untracked" until the user adds that number.
+// - iHerb: "Order Confirmed #…" gives the order, and "Order Shipped #…" and
+//   "Update on Your Order #…" its tracking number and carrier, in the link to
+//   iHerb's tracking page, which Parcel then reads for the tracking.
 namespace Mail {
 
 struct Notice {
     enum Kind { None, Ordered, Shipped, Package, Cancelled };
     Kind kind = None;
-    QString shop;        // "aliexpress" or "amazon"
+    QString shop;        // "aliexpress", "amazon" or "iherb"
     QStringList orders;  // the orders it is about: a package can hold several
     QString number;      // a package's tracking number
     QString name;        // the first item's title, shortened
     QString status;      // "pickup" or "delivered" when the subject says so
     QString summary;     // what the subject says happened, for a package
-    QString eta;         // the expected delivery the email gives (Amazon)
-    QString link;        // the shop's tracking page for it (Amazon)
+    QString eta;         // the expected delivery the email gives (Amazon, iHerb)
+    QString link;        // the shop's tracking page for it (Amazon, iHerb)
+    QString carrier;     // who delivers it, when the email says (iHerb)
     QDateTime when;
 };
 

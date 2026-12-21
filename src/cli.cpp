@@ -16,15 +16,15 @@ namespace {
 const char *usage =
     "Usage: parcel [open]\n"
     "       parcel list [--json]\n"
-    "       parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon] [--order ID]\n"
-    "       parcel order <order id> [--name TEXT] [--source aliexpress|amazon]   an order not shipped yet\n"
+    "       parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon|iherb] [--order ID]\n"
+    "       parcel order <order id> [--name TEXT] [--source aliexpress|amazon|iherb]   an order not shipped yet\n"
     "       parcel update <number> [--status pending|transit|pickup|delivered|problem]\n"
     "                     [--summary TEXT] [--carrier TEXT] [--eta TEXT] [--name TEXT]\n"
     "                     [--events JSON-ARRAY]\n"
     "       parcel archive <number>\n"
     "       parcel unarchive <number>\n"
-    "       parcel track             read new AliExpress emails (with Gmail connected), then fetch\n"
-    "                                tracking from Cainiao for parcels not yet delivered\n"
+    "       parcel track             read new shop emails (with Gmail connected), then fetch tracking\n"
+    "                                from Cainiao, or iHerb, for parcels not yet delivered\n"
     "       parcel mail connect      give Parcel read-only access to Gmail (opens the browser)\n"
     "       parcel mail disconnect   forget that access\n"
     "       parcel mail status       say whether Gmail is connected\n"
@@ -195,7 +195,7 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
             static const char *kinds[] = {"none", "ordered", "shipped", "package", "cancelled"};
             out << "Subject: " << subject << "\nKind: " << kinds[n.kind] << "\nOrders: " << n.orders.join(", ")
                 << "\nNumber: " << n.number << "\nName: " << n.name << "\nStatus: " << n.status
-                << "\nSummary: " << n.summary << "\nExpected: " << n.eta << "\nLink: " << n.link << "\n";
+                << "\nSummary: " << n.summary << "\nCarrier: " << n.carrier << "\nExpected: " << n.eta << "\nLink: " << n.link << "\n";
             return 0;
         }
         err << "parcel: mail takes connect, disconnect, status, show <id> or html <id>\n" << usage;
@@ -221,7 +221,7 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
 
     if (command == "add") {
         const QString source = p.options.value("source", "manual");
-        if (!QStringList{"manual", "aliexpress", "amazon"}.contains(source)) {
+        if (!QStringList{"manual", "aliexpress", "amazon", "iherb"}.contains(source)) {
             err << "parcel: unknown source " << source << "\n";
             return 1;
         }

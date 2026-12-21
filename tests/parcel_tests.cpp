@@ -17,6 +17,7 @@
 #include "cainiao.h"
 #include "cli.h"
 #include "google.h"
+#include "iherb.h"
 #include "mail.h"
 #include "store.h"
 #include "theme.h"
@@ -81,6 +82,16 @@ const QString orderHtml = R"(<table><tr><td><a href="https://www.aliexpress.com/
   <img src="https://ae01.alicdn.com/kf/item.jpg" alt=""></td><td><div><span>Original Roborock Dust Bag*3 ...</span></div></td></tr></table>)";
 const QString packageHtml = R"(<a href="https://www.aliexpress.com/ssr/300002636/yzDkkRQK5D?businessCode=ug&amp;o_ids=%1&amp;edm_log_data=x">
   Your package has arrived</a><img alt="Honda Steering Wheel Emblem Badge, chrome">)";
+
+// iHerb's emails and its tracking page's JSON, made up, in their shape.
+const QString iherbConfirmed = R"(<td>Order Summary</td><td>Estimated arrival:</td><td>November 10 - November 17</td>
+  <td>Order Details</td><td>California Gold Nutrition, Sport, Pure Creatine Monohydrate, Unflavored, 2.2 lbs (1 kg)</td>)";
+const QString iherbShipped = R"(<td>Estimated arrival:</td><td>Feb 12 - Feb 19</td><td>Shipped via:</td><td>Exelot Locker &amp; Store Pickup</td>
+  <a href="https://secure.iherb.com/tr/carrierTracking?orderNumber=%1-0&amp;trackingNumber=%2&amp;countryCode=IL&amp;utm_source=comms">Track Package</a>)";
+const QByteArray iherbTracking = R"({"status":1,"isSuccess":true,"trackingProgress":{"currentStatus":"RP",
+  "currentStep":{"StatusTimestamp":"2026-11-19T06:00:59","StatusCode":"RP","Location":{"City":"","Country":"Israel"},"Comments":"Package waiting for pickup by buyer"},
+  "trackingHistory":[{"StatusTimestamp":"2026-11-11T14:32:00","StatusCode":"CC","Location":{"City":"","Country":"Israel"},"Comments":"Package released from customs"},
+                     {"StatusTimestamp":"2026-11-06T18:13:35.044","StatusCode":"PU","Location":{"City":"Ontario","Country":"United States"},"Comments":null}]}})";
 
 // One message as the Gmail API sends it in format=full.
 QByteArray gmailMessage(const QString &id, const QString &subject, const QString &html, const QDateTime &when) {
@@ -329,6 +340,75 @@ private slots:
         QCOMPARE(Mail::read("Refund on order 111-0000003-1111111", {}, when, "payments-messages@amazon.com").kind,
                  Mail::Notice::Cancelled);
         QCOMPARE(Mail::read("amazon.com: Sign-in", {}, when, "account-update@amazon.com").kind, Mail::Notice::None);
+    }
+
+    void mailReadsIHerbEmails() {
+        const QDateTime when = QDateTime::currentDateTime();
+        Mail::Notice n = Mail::read("Order Confirmed #500000001", iherbConfirmed, when, "iHerb <noreply@info.iherb.com>");
+        QCOMPARE(n.shop, QString("iherb"));
+        QCOMPARE(n.kind, Mail::Notice::Ordered);
+        QCOMPARE(n.orders, QStringList{"500000001"});
+        QCOMPARE(n.name, QString("Pure Creatine Monohydrate"));
+        QCOMPARE(n.eta, QString("November 10 - November 17"));
+
+        n = Mail::read("Order Shipped #500000001", iherbShipped.arg("500000001", "XLT000000001"), when, "noreply@info.iherb.com");
+        QCOMPARE(n.kind, Mail::Notice::Package);
+        QCOMPARE(n.number, QString("XLT000000001"));
+        QCOMPARE(n.carrier, QString("Exelot Locker & Store Pickup"));
+        QCOMPARE(n.eta, QString("Feb 12 - Feb 19"));
+        QCOMPARE(n.link, QString("https://secure.iherb.com/tr/carrierTracking?orderNumber=500000001-0&trackingNumber=XLT000000001&countryCode=IL"));
+        QCOMPARE(IHerb::url(QUrl(n.link)).toString(),
+                 QString("https://secure.iherb.com/tr/carrierTracking/TrApi/GetTrackingInfo/orderNumber=500000001-0&trackingNumber=XLT000000001&countryCode=IL"));
+
+        n = Mail::read("Update on Your Order #500000001-0",
+                       "<p>Your recent order has been delivered to the pick-up location and is awaiting pickup.</p>" + iherbShipped.arg("500000001", "XLT000000001"),
+                       when, "noreply@info.iherb.com");
+        QCOMPARE(n.orders, QStringList{"500000001"});
+        QCOMPARE(n.status, QString("pickup"));
+        QCOMPARE(Mail::read("Your Recent Order #500000002 Has Been Delayed", {}, when, "noreply@info.iherb.com").kind, Mail::Notice::None);
+        QCOMPARE(Mail::read("How was your iHerb experience?", {}, when, "noreply@info.iherb.com").kind, Mail::Notice::None);
+
+        const Cainiao::Result tracking = IHerb::parse(iherbTracking);
+        QVERIFY(tracking.valid && tracking.found);
+        QCOMPARE(tracking.fields.value("status").toString(), QString("pickup"));
+        QCOMPARE(tracking.fields.value("tracker").toString(), QString("iherb"));
+        const QJsonArray events = tracking.fields.value("events").toArray();
+        QCOMPARE(events.size(), 3);
+        QCOMPARE(events[0].toObject().value("time").toString(), QString("2026-11-19 06:00"));
+        QCOMPARE(events[2].toObject().value("text").toString(), QString("Picked up by the carrier"));
+        QCOMPARE(events[2].toObject().value("place").toString(), QString("Ontario"));
+        QVERIFY(!IHerb::parse(R"({"isSuccess":false})").valid);
+    }
+
+    void iherbParcelsAreTrackedThroughIHerb() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("tracking"));
+        QVERIFY(write(dir.filePath("tracking/iherb-XLT000000001.json"), iherbTracking));
+        const QString path = dir.filePath("parcels.json");
+        {
+            Store store(path);
+            const QDateTime now = QDateTime::currentDateTime();
+            Mail::apply(store, {Mail::read("Order Confirmed #500000001", iherbConfirmed, now.addDays(-3), "noreply@info.iherb.com"),
+                                Mail::read("Order Shipped #500000001", iherbShipped.arg("500000001", "XLT000000001"), now.addDays(-1),
+                                           "noreply@info.iherb.com")}, now);
+            QCOMPARE(store.parcels().size(), 1);
+            const QJsonObject parcel = store.parcels()[0].toObject();
+            QCOMPARE(parcel.value("number").toString(), QString("XLT000000001"));
+            QCOMPARE(parcel.value("source").toString(), QString("iherb"));
+            QCOMPARE(parcel.value("name").toString(), QString("Pure Creatine Monohydrate"));
+            QCOMPARE(parcel.value("carrier").toString(), QString("Exelot Locker & Store Pickup"));
+            QCOMPARE(parcel.value("eta").toString(), QString("Feb 12 - Feb 19"));
+            QVERIFY(parcel.value("link").toString().contains("carrierTracking"));
+            QVERIFY(store.save());
+        }
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"), QUrl::fromLocalFile(dir.filePath("tracking")).toString());
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY2(backend.error().isEmpty(), qPrintable(backend.error()));
+        const QVariantMap parcel = backend.parcels().first().toMap();
+        QCOMPARE(parcel.value("status").toString(), QString("pickup"));
+        QCOMPARE(parcel.value("tracker").toString(), QString("iherb"));
+        QCOMPARE(parcel.value("summary").toString(), QString("Package waiting for pickup by buyer"));
     }
 
     void amazonOrdersWaitForTheirTrackingNumber() {

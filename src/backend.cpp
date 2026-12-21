@@ -19,6 +19,7 @@
 #include <algorithm>
 
 #include "cainiao.h"
+#include "iherb.h"
 
 namespace {
 
@@ -253,13 +254,18 @@ void Backend::stampChecked() {
 }
 
 bool Backend::fetchTracking() {
-    QStringList numbers;
+    // Each number, and iHerb's tracking page for an iHerb parcel: iHerb
+    // knows its carriers, Cainiao the rest.
+    QList<QPair<QString, QUrl>> numbers;
     for (const auto &value : m_parcels) {
         const QVariantMap parcel = value.toMap();
         // An order without a tracking number has nothing to ask about.
         if (parcel.value("status").toString() != "delivered" && !parcel.value("unshipped").toBool()
-            && !parcel.value("untracked").toBool())
-            numbers << parcel.value("number").toString();
+            && !parcel.value("untracked").toBool()) {
+            const QString link = parcel.value("link").toString();
+            numbers << qMakePair(parcel.value("number").toString(),
+                                 link.contains("iherb.com/tr/carrierTracking") ? QUrl(link) : QUrl());
+        }
     }
     if (numbers.isEmpty())
         return false;
@@ -270,21 +276,22 @@ bool Backend::fetchTracking() {
     emit updatingChanged();
     if (!refreshing())
         setProgress(tr("Updating tracking…"));
-    for (const QString &number : numbers) {
-        QNetworkRequest request(Cainiao::url(number, m_trackingBase));
-        // Cainiao's page is made for browsers, and answers them.
+    for (const auto &[number, iherb] : numbers) {
+        QNetworkRequest request(iherb.isEmpty() ? Cainiao::url(number, m_trackingBase) : IHerb::url(iherb, m_trackingBase));
+        // Both pages are made for browsers, and answer them.
         request.setHeader(QNetworkRequest::UserAgentHeader, "Mozilla/5.0 (X11; Linux x86_64)");
         request.setTransferTimeout(20000);
         QNetworkReply *reply = m_network.get(request);
-        connect(reply, &QNetworkReply::finished, this, [this, number, reply] { tracked(number, reply); });
+        const bool fromIHerb = !iherb.isEmpty();
+        connect(reply, &QNetworkReply::finished, this, [this, number, reply, fromIHerb] { tracked(number, reply, fromIHerb); });
     }
     return true;
 }
 
-void Backend::tracked(const QString &number, QNetworkReply *reply) {
+void Backend::tracked(const QString &number, QNetworkReply *reply, bool iherb) {
     reply->deleteLater();
-    const Cainiao::Result result =
-        reply->error() == QNetworkReply::NoError ? Cainiao::parse(reply->readAll()) : Cainiao::Result{};
+    const QByteArray body = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
+    const Cainiao::Result result = body.isEmpty() ? Cainiao::Result{} : iherb ? IHerb::parse(body) : Cainiao::parse(body);
     if (!result.valid) {
         ++m_failed;
     } else if (result.found) {
@@ -294,7 +301,7 @@ void Backend::tracked(const QString &number, QNetworkReply *reply) {
                 return false;
             QJsonObject fields = result.fields;
             if (store.parcels()[at].toObject().value("carrier").toString().isEmpty())
-                fields.insert("carrier", "Cainiao");
+                fields.insert("carrier", iherb ? "iHerb" : "Cainiao");
             return store.update(number, fields);
         });
     }
@@ -474,6 +481,8 @@ void Backend::openParcel(const QVariantMap &parcel) const {
     const QString link = parcel.value("link").toString();
     if (link.startsWith("https://"))
         QDesktopServices::openUrl(QUrl(link));
+    else if (parcel.value("source") == "iherb" && parcel.value("unshipped").toBool())
+        QDesktopServices::openUrl(QUrl("https://secure.iherb.com/myaccount/orders"));
     else if (parcel.value("source") == "amazon" && (parcel.value("untracked").toBool() || parcel.value("unshipped").toBool()))
         QDesktopServices::openUrl(QUrl("https://www.amazon.com/gp/your-account/order-details?orderID="
                                        + QUrl::toPercentEncoding(parcel.value("order").toString())));

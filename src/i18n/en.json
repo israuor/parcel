@@ -13,7 +13,7 @@
   "Archive (%1)": "Archive (%1)",
   "Archive or restore the parcel": "Archive or restore the parcel",
   "Connect Gmail": "Connect Gmail",
-  "Connect Gmail, to read AliExpress's and Amazon's emails": "Connect Gmail, to read AliExpress's and Amazon's emails",
+  "Connect Gmail, to read the shops' order emails": "Connect Gmail, to read the shops' order emails",
   "Copy number": "Copy number",
   "Copy the tracking number": "Copy the tracking number",
   "Couldn't find Claude Code (claude). Install it and sign in, then refresh again.": "Couldn't find Claude Code (claude). Install it and sign in, then refresh again.",
@@ -76,10 +76,11 @@
   "Tracking number": "Tracking number",
   "Tracking number for %1": "Tracking number for %1",
   "Update": "Update",
-  "Update: shop emails, then tracking from Cainiao": "Update: shop emails, then tracking from Cainiao",
+  "Update: shop emails, then tracking from Cainiao and iHerb": "Update: shop emails, then tracking from Cainiao and iHerb",
   "Updated %1": "Updated %1",
   "Updating tracking…": "Updating tracking…",
   "Waiting for scans": "Waiting for scans",
   "claude exited with %1": "claude exited with %1",
+  "iHerb order %1": "iHerb order %1",
   "secret-tool isn't installed (package libsecret), so there's nowhere safe to keep the Gmail token.": "secret-tool isn't installed (package libsecret), so there's nowhere safe to keep the Gmail token."
 }

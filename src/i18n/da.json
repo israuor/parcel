@@ -13,7 +13,7 @@
   "Archive (%1)": "Arkiv (%1)",
   "Archive or restore the parcel": "Arkivér eller gendan pakken",
   "Connect Gmail": "Forbind Gmail",
-  "Connect Gmail, to read AliExpress's and Amazon's emails": "Forbind Gmail for at læse AliExpress' og Amazons e-mails",
+  "Connect Gmail, to read the shops' order emails": "Forbind Gmail for at læse butikkernes ordre-e-mails",
   "Copy number": "Kopiér nummer",
   "Copy the tracking number": "Kopiér trackingnummeret",
   "Couldn't find Claude Code (claude). Install it and sign in, then refresh again.": "Kunne ikke finde Claude Code (claude). Installer det og log ind, og opdater så igen.",
@@ -76,10 +76,11 @@
   "Tracking number": "Trackingnummer",
   "Tracking number for %1": "Trackingnummer for %1",
   "Update": "Opdater",
-  "Update: shop emails, then tracking from Cainiao": "Opdatér: butikkernes e-mails, derefter tracking fra Cainiao",
+  "Update: shop emails, then tracking from Cainiao and iHerb": "Opdatér: butikkernes e-mails, derefter tracking fra Cainiao og iHerb",
   "Updated %1": "Opdateret %1",
   "Updating tracking…": "Opdaterer tracking…",
   "Waiting for scans": "Venter på scanninger",
   "claude exited with %1": "claude afsluttede med %1",
+  "iHerb order %1": "iHerb-ordre %1",
   "secret-tool isn't installed (package libsecret), so there's nowhere safe to keep the Gmail token.": "secret-tool er ikke installeret (pakken libsecret), så der er intet sikkert sted at gemme Gmail-tokenet."
 }

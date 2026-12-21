@@ -100,7 +100,7 @@ private:
     void setProgress(const QString &progress);
     void readOutput();
     void finished(int exitCode, QProcess::ExitStatus status);
-    void tracked(const QString &number, QNetworkReply *reply);
+    void tracked(const QString &number, QNetworkReply *reply, bool iherb);
     bool fetchTracking();
     void mailChecked(const QSet<QString> &listed, const QList<Mail::Notice> &read, const QString &error);
     QSet<QString> seenMail() const;

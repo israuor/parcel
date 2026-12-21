@@ -2,18 +2,19 @@
 
 ![Parcel](docs/screenshot.png)
 
-Track parcels from AliExpress, Amazon and any carrier. Nothing runs in the background, only while the window is open:
+Track parcels from AliExpress, Amazon, iHerb and any carrier. Nothing runs in the background, only while the window is open:
 
 - **Update (U)** runs when the app opens, every hour while it stays open, and whenever you press U. No Claude needed:
   1. With Gmail connected (G), it reads the shops' order emails. Every folder counts, the trash too, since a filter may move these emails straight there. An email is read once; orders last heard of more than 30 days ago, delivered or cancelled ones, and parcels you removed or archived are left alone.
      - **AliExpress:** "order confirmed" adds the order as waiting to ship, and "Package …" emails give its tracking number (the order is in the email's links).
+     - **iHerb:** "Order Confirmed" adds the order as waiting to ship, and "Order Shipped" and "Update on Your Order" emails give its tracking number, carrier (such as Exelot) and expected date, from the link to iHerb's tracking page.
      - **Amazon:** "Ordered" and "Shipped" emails add the order with its expected date and a link to Amazon's tracking page (O opens it). They never contain the carrier's tracking number, so the order stays listed under its order number. When the carrier sends you a number, select the order and press T ("Add tracking number"): the number takes the order's place, keeping its name and date, and tracking takes over from there.
-  2. Then it fetches tracking from Cainiao, AliExpress's logistics network. That uses the JSON behind Cainiao's public tracking page, which isn't an official API: if Cainiao changes it, the window says so.
+  2. Then it fetches tracking: iHerb parcels from iHerb's public tracking page, which follows iHerb's carriers, and every other parcel from Cainiao, AliExpress's logistics network. Both use the JSON behind the public tracking page, which isn't an official API: if either changes it, the window says so.
 - **Refresh with Claude (R)** is the fallback, for when the above isn't enough. It runs Claude Code with Claude in Chrome in your own signed-in browser: it finds new orders on your AliExpress order page, and looks up hand-added numbers Cainiao doesn't know on Israel Post's tracking site first, then parcelsapp.com or 17track.net. It records what it finds through `parcel add` and `parcel update`, and the app then fetches the new parcels' tracking from Cainiao.
 
 ## Gmail
 
-Parcel reads Gmail through Google's API with read-only access (`gmail.readonly`), and only searches for the shops' order emails (from `transaction@notice.aliexpress.com`, and Amazon's `auto-confirm`, `shipment-tracking`, `order-update` and `payments-messages` addresses). It needs your own OAuth client, since Parcel has no Google project of its own:
+Parcel reads Gmail through Google's API with read-only access (`gmail.readonly`), and only searches for the shops' order emails (from `transaction@notice.aliexpress.com`, Amazon's `auto-confirm`, `shipment-tracking`, `order-update` and `payments-messages` addresses, and iHerb's `noreply` addresses). It needs your own OAuth client, since Parcel has no Google project of its own:
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), in a project with the Gmail API enabled, create an OAuth client of type **Desktop app**, and add yourself as a test user on the consent screen (or publish the app: a "Testing" app's sign-in lasts only 7 days).
 2. Download its JSON and save it as `~/.config/parcel/google-client.json`.
@@ -29,7 +30,7 @@ A refresh can only read. Claude may use the browser and this app's own command, 
 | --- | --- |
 | A | Add a tracking number |
 | T | Add the tracking number of the selected order |
-| U | Update: shop emails, then tracking from Cainiao |
+| U | Update: shop emails, then tracking from Cainiao and iHerb |
 | G | Connect Gmail |
 | R | Find new orders with Claude in Chrome, if all else fails |
 | Esc | Stop the refresh |
@@ -47,10 +48,10 @@ A refresh can only read. Claude may use the browser and this app's own command, 
 
 ```
 parcel list [--json]
-parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon] [--order ID]
+parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon|iherb] [--order ID]
 parcel update <number> [--status pending|transit|pickup|delivered|problem] [--summary TEXT]
                        [--carrier TEXT] [--eta TEXT] [--name TEXT] [--events JSON-ARRAY]
-parcel track                     read new shop emails, then fetch tracking from Cainiao
+parcel track                     read new shop emails, then fetch tracking from Cainiao and iHerb
 parcel mail connect|disconnect|status
 parcel mail show <id>            what Parcel reads from one email
 parcel archive|unarchive <number>

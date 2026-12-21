@@ -114,6 +114,7 @@ ApplicationWindow {
         switch (source) {
         case "aliexpress": return "AliExpress"
         case "amazon": return "Amazon"
+        case "iherb": return "iHerb"
         default: return qsTr("Added by hand")
         }
     }
@@ -404,6 +405,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: !win.selected ? "" : !win.isOrder(win.selected) ? win.selected.number
                                   : win.selected.source === "amazon" ? qsTr("Amazon order %1").arg(win.selected.order)
+                                  : win.selected.source === "iherb" ? qsTr("iHerb order %1").arg(win.selected.order)
                                   : qsTr("AliExpress order %1").arg(win.selected.order)
                             font.family: "monospace"
                             color: win.muted
@@ -677,8 +679,8 @@ ApplicationWindow {
                 model: [
                     { keys: "A", action: qsTr("Add a tracking number") },
                     { keys: "T", action: qsTr("Add the tracking number of the selected order") },
-                    { keys: "U", action: qsTr("Update: shop emails, then tracking from Cainiao") },
-                    { keys: "G", action: qsTr("Connect Gmail, to read AliExpress's and Amazon's emails") },
+                    { keys: "U", action: qsTr("Update: shop emails, then tracking from Cainiao and iHerb") },
+                    { keys: "G", action: qsTr("Connect Gmail, to read the shops' order emails") },
                     { keys: "R", action: qsTr("Find new orders with Claude in Chrome, if all else fails") },
                     { keys: "Esc", action: qsTr("Stop the refresh") },
                     { keys: "↑ ↓", action: qsTr("Pick a parcel") },

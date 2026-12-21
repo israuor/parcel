@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "google.h"
+#include "iherb.h"
 #include "store.h"
 
 namespace {
@@ -167,6 +168,68 @@ Mail::Notice readAmazon(const QString &s, const QString &html, Mail::Notice noti
     return notice;
 }
 
+// iHerb names items "Brand, Product, Size": the product says what it is.
+QString iherbName(const QString &item) {
+    const QStringList parts = item.split(',', Qt::SkipEmptyParts);
+    for (int i = 1; i < parts.size(); ++i)
+        if (parts[i].trimmed().count(' ') >= 1)
+            return Mail::shortName(parts[i], false);
+    return Mail::shortName(item, false);
+}
+
+QString after(const QStringList &texts, const QString &label) {
+    const int at = texts.indexOf(label);
+    return at >= 0 ? texts.value(at + 1) : QString();
+}
+
+Mail::Notice readIHerb(const QString &s, const QString &html, Mail::Notice notice) {
+    using Mail::Notice;
+    notice.shop = "iherb";
+    static const QRegularExpression order(QStringLiteral("#\\s*(\\d{6,12})(?:-\\d+)?"));
+    const auto match = order.match(s);
+    if (!match.hasMatch())
+        return notice;
+    notice.orders = {match.captured(1)};
+    const QString lower = s.toLower();
+    if (lower.contains("cancel")) {
+        notice.kind = Notice::Cancelled;
+        return notice;
+    }
+    if (lower.startsWith("order confirmed"))
+        notice.kind = Notice::Ordered;
+    else if (lower.startsWith("order shipped") || lower.startsWith("update on your order"))
+        notice.kind = Notice::Package;
+    else
+        return notice;
+
+    const QStringList texts = textsIn(html);
+    if (notice.kind == Notice::Ordered)
+        notice.name = iherbName(after(texts, "Order Details"));
+    notice.eta = after(texts, "Estimated arrival:");
+    notice.carrier = after(texts, "Shipped via:");
+
+    // The tracking page link holds the order (with its shipment), the
+    // tracking number and the country.
+    QString links = QUrl::fromPercentEncoding(html.toUtf8());
+    links.replace("&amp;", "&");
+    static const QRegularExpression page(QStringLiteral("carrierTracking\\?orderNumber=([0-9]+(?:-[0-9]+)?)&trackingNumber=([A-Za-z0-9]+)(?:&countryCode=([A-Z]{2}))?"));
+    const auto link = page.match(links);
+    if (notice.kind == Notice::Package) {
+        if (!link.hasMatch()) {
+            // Shipped, but no number to follow yet.
+            notice.kind = Notice::Shipped;
+            return notice;
+        }
+        notice.number = link.captured(2).toUpper();
+        notice.link = IHerb::page(link.captured(1), notice.number, link.captured(3)).toString();
+        const QString body = texts.join(' ').toLower();
+        notice.status = body.contains("pick-up location") || body.contains("awaiting pick") ? "pickup" : "transit";
+        if (lower.startsWith("order shipped"))
+            notice.summary = QStringLiteral("Shipped");
+    }
+    return notice;
+}
+
 } // namespace
 
 Mail::Notice Mail::read(const QString &subject, const QString &html, const QDateTime &when, const QString &from) {
@@ -175,6 +238,8 @@ Mail::Notice Mail::read(const QString &subject, const QString &html, const QDate
     const QString s = subject.simplified();
     if (from.contains("amazon.", Qt::CaseInsensitive) || s.contains("Amazon.com"))
         return readAmazon(s, html, notice);
+    if (from.contains("iherb.com", Qt::CaseInsensitive) || html.contains("iherb.com/tr/carrierTracking"))
+        return readIHerb(s, html, notice);
     notice.shop = "aliexpress";
 
     static const QRegularExpression package(QStringLiteral("^Package ([A-Z0-9]{6,40})\\b(.*)$"));
@@ -296,10 +361,16 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
         case Notice::Shipped: {
             const QString order = n.orders.value(0);
             const int at = indexOfOrder(store.parcels(), order, false);
-            if (at >= 0)
-                store.add(store.parcels()[at].toObject().value("number").toString(), n.name, {}, {});
-            else if (recent && !done.contains(order) && !store.wasRemoved(order, order))
-                store.addOrder(order, n.name, "aliexpress");
+            if (at >= 0) {
+                const QJsonObject parcel = store.parcels()[at].toObject();
+                store.add(parcel.value("number").toString(), n.name, {}, {});
+                if (!n.eta.isEmpty() && parcel.value("unshipped").toBool())
+                    store.update(parcel.value("number").toString(), {{"eta", n.eta}}, false);
+            } else if (recent && !done.contains(order) && !store.wasRemoved(order, order)) {
+                store.addOrder(order, n.name, n.shop.isEmpty() ? QStringLiteral("aliexpress") : n.shop);
+                if (!n.eta.isEmpty())
+                    store.update(order, {{"eta", n.eta}}, false);
+            }
             break;
         }
         case Notice::Cancelled:
@@ -326,7 +397,7 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
                 const bool waited = indexOfOrder(store.parcels(), order, true) >= 0;
                 if (!waited && (!recent || done.contains(n.number)))
                     break;
-                store.add(n.number, n.name, "aliexpress", order);
+                store.add(n.number, n.name, n.shop.isEmpty() ? QStringLiteral("aliexpress") : n.shop, order);
                 at = store.indexOf(n.number);
             } else {
                 store.add(n.number, n.name, {}, n.orders.value(0));
@@ -334,9 +405,21 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
             // The other orders in the same package wait no more.
             for (const QString &o : n.orders)
                 store.dropOrder(o);
-            // Cainiao's tracking is better than an email's subject line.
             const QJsonObject parcel = store.parcels()[at].toObject();
-            if (parcel.value("tracker").toString() != "cainiao" && parcel.value("status").toString() != "delivered") {
+            // What only the email knows: the carrier, the date, the shop's
+            // tracking page.
+            QJsonObject known;
+            if (!n.carrier.isEmpty() && parcel.value("carrier").toString().isEmpty())
+                known.insert("carrier", n.carrier);
+            if (!n.eta.isEmpty())
+                known.insert("eta", n.eta);
+            if (!n.link.isEmpty())
+                known.insert("link", n.link);
+            if (!known.isEmpty())
+                store.update(n.number, known, false);
+            // Real tracking (Cainiao's, iHerb's) is better than an email's
+            // subject line.
+            if (parcel.value("tracker").toString().isEmpty() && parcel.value("status").toString() != "delivered") {
                 QJsonObject fields{{"status", n.status}};
                 if (!n.summary.isEmpty())
                     fields.insert("summary", n.summary);
@@ -361,7 +444,8 @@ Gmail::Gmail(GoogleAuth *auth, const QString &apiBase, QObject *parent)
 
 QString Gmail::query(int days) {
     return QStringLiteral("from:(transaction@notice.aliexpress.com OR auto-confirm@amazon.com OR shipment-tracking@amazon.com"
-                          " OR order-update@amazon.com OR payments-messages@amazon.com) newer_than:%1d")
+                          " OR order-update@amazon.com OR payments-messages@amazon.com OR noreply@info.iherb.com OR noreply@iherb.com)"
+                          " newer_than:%1d")
         .arg(days);
 }
 
