@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
 #include <algorithm>
@@ -44,9 +45,18 @@ QString findClaude() {
 } // namespace
 
 Backend::Backend(const QString &dataPath, const QString &claude, const QString &self, const QString &trackingBase,
-                 QObject *parent)
+                 const QString &mailBase, QObject *parent)
     : QObject(parent), m_dataPath(dataPath), m_claude(claude.isEmpty() ? findClaude() : claude),
-      m_self(self.isEmpty() ? QCoreApplication::applicationFilePath() : self), m_trackingBase(trackingBase) {
+      m_self(self.isEmpty() ? QCoreApplication::applicationFilePath() : self), m_trackingBase(trackingBase),
+      m_gmail(&m_google, mailBase) {
+    connect(&m_google, &GoogleAuth::connectedChanged, this, &Backend::mailChanged);
+    connect(&m_google, &GoogleAuth::connectingChanged, this, [this] {
+        if (!m_google.connecting() && !refreshing() && !updating())
+            setProgress({});
+        emit mailChanged();
+    });
+    connect(&m_google, &GoogleAuth::failed, this, &Backend::setError);
+    connect(&m_gmail, &Gmail::checked, this, &Backend::mailChecked);
     m_hourly.setInterval(60 * 60 * 1000);
     connect(&m_hourly, &QTimer::timeout, this, &Backend::updateTracking);
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
@@ -152,9 +162,97 @@ void Backend::startHourlyUpdates() {
     m_hourly.start();
 }
 
+void Backend::connectMail() {
+    if (m_google.connecting())
+        return;
+    setError({});
+    setProgress(tr("Sign in to Google in the browser…"));
+    // Once connected, read the emails at once.
+    auto *once = new QObject(this);
+    connect(&m_google, &GoogleAuth::connectedChanged, once, [this, once] {
+        delete once;
+        if (m_google.connected())
+            updateTracking();
+    });
+    connect(&m_google, &GoogleAuth::connectingChanged, once, [this, once] {
+        if (!m_google.connecting() && !m_google.connected())
+            delete once;
+    });
+    m_google.connectAccount();
+}
+
+void Backend::disconnectMail() {
+    m_google.disconnectAccount();
+    QFile::remove(mailStatePath());
+}
+
+QString Backend::mailStatePath() const {
+    return QFileInfo(m_dataPath).absolutePath() + "/mail.json";
+}
+
+QSet<QString> Backend::seenMail() const {
+    QFile file(mailStatePath());
+    QSet<QString> seen;
+    if (file.open(QIODevice::ReadOnly))
+        for (const auto &id : QJsonDocument::fromJson(file.readAll()).object().value("seen").toArray())
+            seen << id.toString();
+    return seen;
+}
+
 void Backend::updateTracking() {
     if (updating())
         return;
+    if (m_google.connected()) {
+        m_checkingMail = true;
+        emit updatingChanged();
+        if (!refreshing())
+            setProgress(tr("Reading AliExpress emails…"));
+        m_gmail.check(seenMail());
+        return;
+    }
+    fetchTracking();
+}
+
+void Backend::mailChecked(const QSet<QString> &listed, const QList<Mail::Notice> &read, const QString &error) {
+    m_checkingMail = false;
+    if (!error.isEmpty()) {
+        m_mailFailed = true;
+        setError(tr("Couldn't read Gmail: %1").arg(error));
+    } else {
+        if (m_mailFailed)
+            setError({});
+        m_mailFailed = false;
+        change([&](Store &store) {
+            Mail::apply(store, read, QDateTime::currentDateTime());
+            return true;
+        });
+        // Only the ids the search still finds: the list never grows past it.
+        QJsonArray ids;
+        for (const QString &id : listed)
+            ids.append(id);
+        QSaveFile file(mailStatePath());
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(QJsonDocument(QJsonObject{{"seen", ids}}).toJson(QJsonDocument::Compact));
+            file.commit();
+        }
+    }
+    if (fetchTracking())
+        return;
+    if (error.isEmpty())
+        stampChecked();
+    if (!refreshing())
+        setProgress({});
+    emit updatingChanged();
+}
+
+void Backend::stampChecked() {
+    change([](Store &store) {
+        store.setLastRefresh(QDateTime::currentDateTime().toString(Qt::ISODate));
+        return true;
+    });
+}
+
+bool Backend::fetchTracking() {
     QStringList numbers;
     for (const auto &value : m_parcels) {
         const QVariantMap parcel = value.toMap();
@@ -163,7 +261,7 @@ void Backend::updateTracking() {
             numbers << parcel.value("number").toString();
     }
     if (numbers.isEmpty())
-        return;
+        return false;
 
     m_asked = numbers.size();
     m_failed = 0;
@@ -179,6 +277,7 @@ void Backend::updateTracking() {
         QNetworkReply *reply = m_network.get(request);
         connect(reply, &QNetworkReply::finished, this, [this, number, reply] { tracked(number, reply); });
     }
+    return true;
 }
 
 void Backend::tracked(const QString &number, QNetworkReply *reply) {
@@ -209,10 +308,7 @@ void Backend::tracked(const QString &number, QNetworkReply *reply) {
         if (m_trackingFailed)
             setError({});
         m_trackingFailed = false;
-        change([](Store &store) {
-            store.setLastRefresh(QDateTime::currentDateTime().toString(Qt::ISODate));
-            return true;
-        });
+        stampChecked();
     }
     if (!refreshing())
         setProgress({});
@@ -258,6 +354,8 @@ void Backend::refresh() {
     m_process.setWorkingDirectory(folder);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("PARCEL_DATA", m_dataPath);
+    // Claude may record parcels, never touch the Gmail connection.
+    env.insert("PARCEL_REFRESH", "1");
     m_process.setProcessEnvironment(env);
     // The last two refreshes' logs, so a bad one can be compared with the
     // one before it.

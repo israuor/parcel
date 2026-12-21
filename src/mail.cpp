@@ -1,0 +1,395 @@
+#include "mail.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QTextDocumentFragment>
+#include <QUrlQuery>
+#include <algorithm>
+
+#include "google.h"
+#include "store.h"
+
+namespace {
+
+QStringList ordersIn(const QString &html) {
+    QStringList orders;
+    // Package emails link to the tracking page with o_ids=<order>[,<order>…];
+    // order emails to the order with orderId=<order>.
+    static const QRegularExpression ids(QStringLiteral("o_ids=([0-9]+(?:(?:,|%2C|%2c)[0-9]+)*)"));
+    static const QRegularExpression single(QStringLiteral("orderId=([0-9]{8,})"));
+    for (auto it = ids.globalMatch(html); it.hasNext();)
+        for (const QString &order : it.next().captured(1).replace("%2C", ",", Qt::CaseInsensitive).split(',', Qt::SkipEmptyParts))
+            if (!orders.contains(order))
+                orders << order;
+    if (orders.isEmpty())
+        for (auto it = single.globalMatch(html); it.hasNext();)
+            if (const QString order = it.next().captured(1); !orders.contains(order))
+                orders << order;
+    return orders;
+}
+
+// The first item's title: AliExpress shows it cut short, ending in "...",
+// beside the item's picture. Older emails name it in the picture's alt text.
+QString titleIn(const QString &html) {
+    static const QRegularExpression text(QStringLiteral(">([^<>]{10,})<"));
+    for (auto it = text.globalMatch(html); it.hasNext();) {
+        const QString t = QTextDocumentFragment::fromHtml(it.next().captured(1)).toPlainText().simplified();
+        if (t.size() >= 10 && (t.endsWith("...") || t.endsWith(QChar(0x2026))))
+            return t;
+    }
+    static const QRegularExpression alt(QStringLiteral("<img[^>]*\\balt=\"([^\"]{8,})\""),
+                                        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression banner(QStringLiteral("aliexpress|logo|banner|app store|google play|icon"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    for (auto it = alt.globalMatch(html); it.hasNext();) {
+        const QString t = QTextDocumentFragment::fromHtml(it.next().captured(1)).toPlainText().simplified();
+        // Logos and banners are named, not described.
+        if (t.count(' ') >= 2 && !banner.match(t).hasMatch())
+            return t;
+    }
+    return {};
+}
+
+QString summaryOf(QString rest) {
+    rest = rest.trimmed();
+    if (rest.startsWith(':'))
+        rest = rest.mid(1).trimmed();
+    for (const QString prefix : {"has ", "is "})
+        if (rest.startsWith(prefix))
+            rest = rest.mid(prefix.size());
+    if (rest.isEmpty() || rest == "an update")
+        return {};
+    rest[0] = rest[0].toUpper();
+    return rest;
+}
+
+} // namespace
+
+QString Mail::shortName(const QString &title) {
+    QString text = title.simplified();
+    // AliExpress cuts titles off, often mid-word: drop the cut word.
+    const bool cut = text.endsWith("...") || text.endsWith(QChar(0x2026));
+    if (cut) {
+        text.chop(text.endsWith("...") ? 3 : 1);
+        // "Bonnet Gri..." is cut in a word, "Emblem ..." after one.
+        if (!text.endsWith(' ') && text.contains(' '))
+            text = text.left(text.lastIndexOf(' '));
+    }
+    // Item titles are keyword lists: the start says what it is, without the
+    // sales words and the count.
+    static const QRegularExpression filler(QStringLiteral("\\b(high quality|hot sale|brand new|new|original|genuine|\\d+\\s*(pcs|pc|pieces|sets?)|\\d{4})\\b"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    text.remove(filler);
+    text = text.section(QRegularExpression(QStringLiteral("[,|/*()\\[\\]+]| - ")), 0, 0).simplified();
+    QStringList words = text.split(' ', Qt::SkipEmptyParts);
+    while (words.size() > 6)
+        words.removeLast();
+    static const QStringList dangling{"for", "with", "and", "of", "to", "in", "the", "a", "&"};
+    while (words.size() > 1 && dangling.contains(words.last().toLower()))
+        words.removeLast();
+    return words.join(' ');
+}
+
+Mail::Notice Mail::read(const QString &subject, const QString &html, const QDateTime &when) {
+    Notice notice;
+    notice.when = when;
+    const QString s = subject.simplified();
+
+    static const QRegularExpression package(QStringLiteral("^Package ([A-Z0-9]{6,40})\\b(.*)$"));
+    static const QRegularExpression order(QStringLiteral("\\border\\s+(?:no\\.\\s*)?([0-9]{10,20})\\b"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    if (const auto match = package.match(s); match.hasMatch()) {
+        notice.kind = Notice::Package;
+        notice.number = match.captured(1);
+        notice.orders = ordersIn(html);
+        const QString rest = match.captured(2).toLower();
+        notice.status = rest.contains("delivered") ? "delivered"
+                        : rest.contains("pickup") || rest.contains("pick up") ? "pickup"
+                                                                                : "transit";
+        notice.summary = summaryOf(match.captured(2));
+    } else if (const auto match = order.match(s); match.hasMatch()) {
+        const QString lower = s.toLower();
+        if (lower.contains("cancel") || lower.contains("closed") || lower.contains("refund"))
+            notice.kind = Notice::Cancelled;
+        else if (lower.contains("confirm") || lower.contains("paid"))
+            notice.kind = Notice::Ordered;
+        else if (lower.contains("shipped") || lower.contains("on the way") || lower.contains("delivery update"))
+            notice.kind = Notice::Shipped;
+        else
+            return notice;
+        notice.orders = {match.captured(1)};
+    } else {
+        return notice;
+    }
+    notice.name = shortName(titleIn(html));
+    return notice;
+}
+
+namespace {
+
+int indexOfOrder(const QJsonArray &parcels, const QString &order, bool waitingOnly) {
+    for (int i = 0; i < parcels.size(); ++i) {
+        const QJsonObject p = parcels[i].toObject();
+        if ((p.value("order").toString() == order || p.value("number").toString() == order)
+            && (!waitingOnly || p.value("unshipped").toBool()))
+            return i;
+    }
+    return -1;
+}
+
+} // namespace
+
+int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int days) {
+    std::stable_sort(notices.begin(), notices.end(), [](const Notice &a, const Notice &b) { return a.when < b.when; });
+
+    // What not to add: delivered or cancelled, as later emails tell.
+    QSet<QString> done;
+    for (const Notice &n : notices) {
+        if (n.kind == Notice::Package && n.status == "delivered") {
+            done.insert(n.number);
+            for (const QString &order : n.orders)
+                done.insert(order);
+        }
+        if (n.kind == Notice::Cancelled)
+            for (const QString &order : n.orders)
+                done.insert(order);
+    }
+
+    QMap<QString, QJsonObject> before;
+    for (const auto &value : store.parcels())
+        before.insert(value.toObject().value("number").toString(), value.toObject());
+
+    for (const Notice &n : notices) {
+        const bool recent = n.when.isValid() && n.when.daysTo(now) <= days;
+        switch (n.kind) {
+        case Notice::None:
+            break;
+        case Notice::Ordered:
+        case Notice::Shipped: {
+            const QString order = n.orders.value(0);
+            const int at = indexOfOrder(store.parcels(), order, false);
+            if (at >= 0)
+                store.add(store.parcels()[at].toObject().value("number").toString(), n.name, {}, {});
+            else if (recent && !done.contains(order) && !store.wasRemoved(order, order))
+                store.addOrder(order, n.name, "aliexpress");
+            break;
+        }
+        case Notice::Cancelled:
+            for (const QString &order : n.orders)
+                store.dropOrder(order);
+            break;
+        case Notice::Package: {
+            bool removed = store.wasRemoved(n.number, {});
+            for (const QString &order : n.orders)
+                removed = removed || store.wasRemoved({}, order);
+            if (removed)
+                break;
+            int at = store.indexOf(n.number);
+            if (at >= 0 && store.parcels()[at].toObject().value("archived").toBool())
+                break;
+            if (at < 0) {
+                // The order it ships waits under its order number: take its place.
+                QString order = n.orders.value(0);
+                for (const QString &o : n.orders)
+                    if (indexOfOrder(store.parcels(), o, true) >= 0) {
+                        order = o;
+                        break;
+                    }
+                const bool waited = indexOfOrder(store.parcels(), order, true) >= 0;
+                if (!waited && (!recent || done.contains(n.number)))
+                    break;
+                store.add(n.number, n.name, "aliexpress", order);
+                at = store.indexOf(n.number);
+            } else {
+                store.add(n.number, n.name, {}, n.orders.value(0));
+            }
+            // The other orders in the same package wait no more.
+            for (const QString &o : n.orders)
+                store.dropOrder(o);
+            // Cainiao's tracking is better than an email's subject line.
+            const QJsonObject parcel = store.parcels()[at].toObject();
+            if (parcel.value("tracker").toString() != "cainiao" && parcel.value("status").toString() != "delivered") {
+                QJsonObject fields{{"status", n.status}};
+                if (!n.summary.isEmpty())
+                    fields.insert("summary", n.summary);
+                store.update(n.number, fields);
+            }
+            break;
+        }
+        }
+    }
+
+    int changed = 0;
+    for (const auto &value : store.parcels()) {
+        const QJsonObject p = value.toObject();
+        if (before.value(p.value("number").toString()) != p)
+            ++changed;
+    }
+    return changed;
+}
+
+Gmail::Gmail(GoogleAuth *auth, const QString &apiBase, QObject *parent)
+    : QObject(parent), m_auth(auth), m_base(apiBase) {}
+
+QString Gmail::query(int days) {
+    return QStringLiteral("from:transaction@notice.aliexpress.com newer_than:%1d").arg(days);
+}
+
+QUrl Gmail::listUrl(const QString &pageToken) const {
+    if (!m_base.isEmpty())
+        return QUrl(m_base + "/messages" + (pageToken.isEmpty() ? QString() : "-" + pageToken) + ".json");
+    QUrl url("https://gmail.googleapis.com/gmail/v1/users/me/messages");
+    QUrlQuery q;
+    q.addQueryItem("q", query());
+    // The trash and spam too: a filter may send these emails straight there.
+    q.addQueryItem("includeSpamTrash", "true");
+    q.addQueryItem("maxResults", "100");
+    if (!pageToken.isEmpty())
+        q.addQueryItem("pageToken", pageToken);
+    url.setQuery(q);
+    return url;
+}
+
+QUrl Gmail::messageUrl(const QString &id) const {
+    if (!m_base.isEmpty())
+        return QUrl(m_base + "/messages/" + id + ".json");
+    return QUrl("https://gmail.googleapis.com/gmail/v1/users/me/messages/" + QUrl::toPercentEncoding(id) + "?format=full");
+}
+
+namespace {
+
+QNetworkRequest request(const QUrl &url, const QString &token) {
+    QNetworkRequest r(url);
+    r.setRawHeader("Authorization", "Bearer " + token.toUtf8());
+    r.setTransferTimeout(30000);
+    return r;
+}
+
+QString errorOf(QNetworkReply *reply, const QJsonObject &answer) {
+    const QString message = answer.value("error").toObject().value("message").toString();
+    return message.isEmpty() ? reply->errorString() : message;
+}
+
+QString header(const QJsonObject &payload, const QString &name) {
+    for (const auto &value : payload.value("headers").toArray())
+        if (value.toObject().value("name").toString().compare(name, Qt::CaseInsensitive) == 0)
+            return value.toObject().value("value").toString();
+    return {};
+}
+
+// The HTML part, or failing that the plain one, of a message in format=full.
+QString bodyOf(const QJsonObject &part, const QString &type) {
+    if (part.value("mimeType").toString() == type) {
+        const QByteArray data = part.value("body").toObject().value("data").toString().toLatin1();
+        return QString::fromUtf8(QByteArray::fromBase64(data, QByteArray::Base64UrlEncoding));
+    }
+    for (const auto &child : part.value("parts").toArray())
+        if (const QString body = bodyOf(child.toObject(), type); !body.isEmpty())
+            return body;
+    return {};
+}
+
+void readMessage(const QJsonObject &message, QString *subject, QString *html, QDateTime *when) {
+    const QJsonObject payload = message.value("payload").toObject();
+    *subject = header(payload, "Subject");
+    *html = bodyOf(payload, "text/html");
+    if (html->isEmpty())
+        *html = bodyOf(payload, "text/plain");
+    *when = QDateTime::fromMSecsSinceEpoch(message.value("internalDate").toString().toLongLong());
+}
+
+} // namespace
+
+void Gmail::check(const QSet<QString> &seen) {
+    if (m_busy)
+        return;
+    m_busy = true;
+    m_seen = seen;
+    m_listed.clear();
+    m_todo.clear();
+    m_read.clear();
+    m_auth->withToken([this](const QString &token, const QString &error) {
+        if (token.isEmpty())
+            finish(error);
+        else
+            list(token, {});
+    });
+}
+
+void Gmail::list(const QString &token, const QString &pageToken) {
+    QNetworkReply *reply = m_network.get(request(listUrl(pageToken), token));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, token] {
+        reply->deleteLater();
+        const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
+        if (reply->error() != QNetworkReply::NoError) {
+            finish(errorOf(reply, answer));
+            return;
+        }
+        for (const auto &value : answer.value("messages").toArray()) {
+            const QString id = value.toObject().value("id").toString();
+            m_listed << id;
+            if (!m_seen.contains(id))
+                m_todo << id;
+        }
+        const QString more = answer.value("nextPageToken").toString();
+        if (!more.isEmpty() && m_listed.size() < 1000)
+            list(token, more);
+        else
+            next(token);
+    });
+}
+
+void Gmail::next(const QString &token) {
+    if (m_todo.isEmpty()) {
+        finish({});
+        return;
+    }
+    const QString id = m_todo.takeFirst();
+    QNetworkReply *reply = m_network.get(request(messageUrl(id), token));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, token] {
+        reply->deleteLater();
+        const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
+        if (reply->error() != QNetworkReply::NoError) {
+            finish(errorOf(reply, answer));
+            return;
+        }
+        QString subject, html;
+        QDateTime when;
+        readMessage(answer, &subject, &html, &when);
+        m_read << Mail::read(subject, html, when);
+        next(token);
+    });
+}
+
+void Gmail::finish(const QString &error) {
+    m_busy = false;
+    // A failed check reads nothing as seen, so the next one tries again.
+    if (!error.isEmpty())
+        m_read.clear();
+    emit checked(error.isEmpty() ? m_listed : QSet<QString>{}, m_read, error);
+}
+
+void Gmail::fetch(const QString &id) {
+    m_auth->withToken([this, id](const QString &token, const QString &error) {
+        if (token.isEmpty()) {
+            emit fetched({}, {}, error);
+            return;
+        }
+        QNetworkReply *reply = m_network.get(request(messageUrl(id), token));
+        connect(reply, &QNetworkReply::finished, this, [this, reply] {
+            reply->deleteLater();
+            const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
+            if (reply->error() != QNetworkReply::NoError) {
+                emit fetched({}, {}, errorOf(reply, answer));
+                return;
+            }
+            QString subject, html;
+            QDateTime when;
+            readMessage(answer, &subject, &html, &when);
+            emit fetched(subject, html, {});
+        });
+    });
+}

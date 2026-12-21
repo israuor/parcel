@@ -4,8 +4,20 @@
 
 Track parcels from AliExpress and any carrier. Nothing runs in the background, only while the window is open:
 
-- **Update (U)** fetches tracking from Cainiao, AliExpress's logistics network, when the app opens, every hour while it stays open, and whenever you press U. No account, key or Claude needed. It uses the JSON behind Cainiao's public tracking page, which isn't an official API: if Cainiao changes it, the window says so.
-- **Refresh with Claude (R)** runs Claude Code with Claude in Chrome in your own signed-in browser: it finds new orders on your AliExpress order page, and looks up hand-added numbers Cainiao doesn't know on Israel Post's tracking site first, then parcelsapp.com or 17track.net. It records what it finds through `parcel add` and `parcel update`, and the app then fetches the new parcels' tracking from Cainiao.
+- **Update (U)** runs when the app opens, every hour while it stays open, and whenever you press U. No Claude needed:
+  1. With Gmail connected (G), it reads AliExpress's emails: "order confirmed" adds the order as waiting to ship, and "Package …" emails give its tracking number (the order is in the email's links). Every folder counts, the trash too, since a filter may move these emails straight there. An email is read once; orders last heard of more than 30 days ago, delivered or cancelled ones, and parcels you removed or archived are left alone.
+  2. Then it fetches tracking from Cainiao, AliExpress's logistics network. That uses the JSON behind Cainiao's public tracking page, which isn't an official API: if Cainiao changes it, the window says so.
+- **Refresh with Claude (R)** is the fallback, for when the above isn't enough. It runs Claude Code with Claude in Chrome in your own signed-in browser: it finds new orders on your AliExpress order page, and looks up hand-added numbers Cainiao doesn't know on Israel Post's tracking site first, then parcelsapp.com or 17track.net. It records what it finds through `parcel add` and `parcel update`, and the app then fetches the new parcels' tracking from Cainiao.
+
+## Gmail
+
+Parcel reads Gmail through Google's API with read-only access (`gmail.readonly`), and only searches for AliExpress's order emails (`from:transaction@notice.aliexpress.com`). It needs your own OAuth client, since Parcel has no Google project of its own:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), in a project with the Gmail API enabled, create an OAuth client of type **Desktop app**, and add yourself as a test user on the consent screen (or publish the app: a "Testing" app's sign-in lasts only 7 days).
+2. Download its JSON and save it as `~/.config/parcel/google-client.json`.
+3. Press G in Parcel (or run `parcel mail connect`) and allow access in the browser. Google may warn that the app isn't verified: it is your own.
+
+The token is kept in the desktop keyring (through `secret-tool`), never in a file. `parcel mail disconnect` forgets it and revokes it at Google.
 
 A refresh can only read. Claude may use the browser and this app's own command, and every other tool is refused (`--permission-mode dontAsk`). Its instructions are in `src/refresh-prompt.md`. A refresh runs on Sonnet, whatever your Claude Code default is, and uses your Claude plan's usage; Update doesn't.
 
@@ -14,8 +26,9 @@ A refresh can only read. Claude may use the browser and this app's own command, 
 | Key | Action |
 | --- | --- |
 | A | Add a tracking number |
-| U | Update tracking from Cainiao |
-| R | Find new orders with Claude in Chrome |
+| U | Update: AliExpress emails, then tracking from Cainiao |
+| G | Connect Gmail |
+| R | Find new orders with Claude in Chrome, if all else fails |
 | Esc | Stop the refresh |
 | ↑ ↓ | Pick a parcel |
 | O | Open the tracking page |
@@ -34,21 +47,23 @@ parcel list [--json]
 parcel add <number> [--name TEXT] [--source manual|aliexpress] [--order ID]
 parcel update <number> [--status pending|transit|pickup|delivered|problem] [--summary TEXT]
                        [--carrier TEXT] [--eta TEXT] [--name TEXT] [--events JSON-ARRAY]
-parcel track
+parcel track                     read new AliExpress emails, then fetch tracking from Cainiao
+parcel mail connect|disconnect|status
+parcel mail show <id>            what Parcel reads from one email
 parcel archive|unarchive <number>
 parcel remove <number>
 ```
 
 Archived parcels stay in the app, under the Archive tab, and a refresh leaves them alone. A removed parcel is remembered (`parcel removed`), so a refresh never adds it back from the shop; adding its number by hand tracks it again.
 
-Data lives in `~/.local/share/parcel/parcels.json` (or `$PARCEL_DATA`). Each refresh writes what Claude did (pages, commands, errors, cost) to `refresh.log` beside it; the one before is kept as `refresh.log.1`.
+Data lives in `~/.local/share/parcel/parcels.json` (or `$PARCEL_DATA`), and the ids of the emails already read in `mail.json` beside it. Each refresh writes what Claude did (pages, commands, errors, cost) to `refresh.log` beside it; the one before is kept as `refresh.log.1`.
 
 ## Install
 
 Parcel is a Linux desktop app built with Qt 6, made for [Omarchy](https://omarchy.org) (it follows Omarchy's theme and language), and it runs on other Arch-based systems too. On Omarchy everything it needs is already there; elsewhere on Arch:
 
 ```
-sudo pacman -S --needed base-devel cmake git qt6-base qt6-declarative qt6-svg qt6-wayland
+sudo pacman -S --needed base-devel cmake git qt6-base qt6-declarative qt6-svg qt6-wayland libsecret
 ```
 
 Then:

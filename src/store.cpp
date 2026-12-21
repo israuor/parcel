@@ -131,6 +131,17 @@ bool Store::addOrder(const QString &order, const QString &name, const QString &s
     return true;
 }
 
+bool Store::dropOrder(const QString &order) {
+    for (int i = 0; i < m_parcels.size(); ++i) {
+        const QJsonObject parcel = m_parcels[i].toObject();
+        if (parcel.value("unshipped").toBool() && parcel.value("order").toString() == order) {
+            m_parcels.removeAt(i);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Store::update(const QString &number, const QJsonObject &fields) {
     const int at = indexOf(number);
     if (at < 0)

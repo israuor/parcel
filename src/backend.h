@@ -9,13 +9,16 @@
 #include <QVariantList>
 #include <functional>
 
+#include "google.h"
+#include "mail.h"
 #include "store.h"
 
-// The tracked parcels as the window shows them, and the two ways they get
-// news: tracking from Cainiao, fetched directly (on start, every hour, and on
-// demand), and the refresh: Claude Code run with Claude in Chrome, finding new
-// shop orders and looking up what Cainiao doesn't know, writing what it finds
-// through `parcel update`.
+// The tracked parcels as the window shows them, and the ways they get news.
+// Without Claude, on start, every hour, and on demand: new AliExpress orders
+// and their tracking numbers from AliExpress's emails in Gmail, then tracking
+// from Cainiao. And the refresh, the fallback: Claude Code run with Claude in
+// Chrome, finding new shop orders and looking up what Cainiao doesn't know,
+// writing what it finds through `parcel update`.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList parcels READ parcels NOTIFY parcelsChanged)
@@ -25,12 +28,15 @@ class Backend : public QObject {
     Q_PROPERTY(bool updating READ updating NOTIFY updatingChanged)
     Q_PROPERTY(QString progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(bool mailConnected READ mailConnected NOTIFY mailChanged)
+    Q_PROPERTY(bool mailConnecting READ mailConnecting NOTIFY mailChanged)
 
 public:
-    // Tests pass their own data file, a fake claude and parcel binary, and a
-    // folder standing in for Cainiao.
+    // Tests pass their own data file, a fake claude and parcel binary, and
+    // folders standing in for Cainiao and the Gmail API.
     explicit Backend(const QString &dataPath = Store::defaultPath(), const QString &claude = {},
-                     const QString &self = {}, const QString &trackingBase = {}, QObject *parent = nullptr);
+                     const QString &self = {}, const QString &trackingBase = {}, const QString &mailBase = {},
+                     QObject *parent = nullptr);
     ~Backend() override;
 
     // The main view's parcels, and the archived ones, each in its own list.
@@ -38,15 +44,24 @@ public:
     QVariantList archived() const { return m_archived; }
     QString lastRefresh() const { return m_lastRefresh; }
     bool refreshing() const { return m_process.state() != QProcess::NotRunning; }
-    bool updating() const { return m_pending > 0; }
+    bool updating() const { return m_pending > 0 || m_checkingMail; }
     QString progress() const { return m_progress; }
     QString error() const { return m_error; }
+    bool mailConnected() const { return m_google.connected(); }
+    bool mailConnecting() const { return m_google.connecting(); }
+    GoogleAuth &google() { return m_google; }
 
     Q_INVOKABLE bool add(const QString &number, const QString &name);
     Q_INVOKABLE void remove(const QString &number);
     Q_INVOKABLE void archive(const QString &number, bool archived);
-    // Fetches tracking from Cainiao for every parcel that isn't delivered.
+    // Reads new AliExpress emails, when Gmail is connected, then fetches
+    // tracking from Cainiao for every parcel that isn't delivered.
     Q_INVOKABLE void updateTracking();
+    // Signs in to Google in the browser, for read-only Gmail access.
+    Q_INVOKABLE void connectMail();
+    Q_INVOKABLE void disconnectMail();
+    // The emails already read, kept beside the data in mail.json.
+    QString mailStatePath() const;
     // Updates now, and then every hour while the app runs.
     void startHourlyUpdates();
     Q_INVOKABLE void refresh();
@@ -70,6 +85,7 @@ signals:
     void updatingChanged();
     void progressChanged();
     void errorChanged();
+    void mailChanged();
 
 private:
     void reload();
@@ -80,6 +96,10 @@ private:
     void readOutput();
     void finished(int exitCode, QProcess::ExitStatus status);
     void tracked(const QString &number, QNetworkReply *reply);
+    bool fetchTracking();
+    void mailChecked(const QSet<QString> &listed, const QList<Mail::Notice> &read, const QString &error);
+    QSet<QString> seenMail() const;
+    void stampChecked();
     void log(const QString &line);
 
     QString m_dataPath;
@@ -102,5 +122,9 @@ private:
     int m_failed = 0;
     int m_asked = 0;
     bool m_trackingFailed = false;
+    GoogleAuth m_google;
+    Gmail m_gmail;
+    bool m_checkingMail = false;
+    bool m_mailFailed = false;
     QFile m_log;
 };

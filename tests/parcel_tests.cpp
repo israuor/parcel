@@ -16,6 +16,8 @@
 #include "backend.h"
 #include "cainiao.h"
 #include "cli.h"
+#include "google.h"
+#include "mail.h"
 #include "store.h"
 #include "theme.h"
 #include "translator.h"
@@ -71,6 +73,22 @@ const QByteArray cainiaoPickup = R"({"success":true,"module":[{"mailNo":"LP1","s
   {"timeStr":"2026-12-20 17:23:16","standerdDesc":"Carrier update","desc":"[IL,Haifa,North 3100000] Your package is now available for pickup at the designated location.","actionCode":"GSTA_INFORM_BUYER"},
   {"timeStr":"2026-12-19 14:42:09","standerdDesc":"Departed from customs","desc":"Leaving customs","actionCode":"CC_HO_OUT_SUCCESS"},
   {"timeStr":"2026-12-12 11:05:00","standerdDesc":"Accepted by carrier","desc":"","actionCode":"PICKUP"}]}]})";
+
+// AliExpress emails, made up, in the shape they come: the subject says what
+// happened, and the links carry the order.
+const QString orderHtml = R"(<table><tr><td><a href="https://www.aliexpress.com/p/order/detail.html?orderId=%1&amp;tracelog=rowan">
+  <img src="https://ae01.alicdn.com/logo.png" alt="AliExpress logo here"></a>
+  <img src="https://ae01.alicdn.com/kf/item.jpg" alt=""></td><td><div><span>Original Roborock Dust Bag*3 ...</span></div></td></tr></table>)";
+const QString packageHtml = R"(<a href="https://www.aliexpress.com/ssr/300002636/yzDkkRQK5D?businessCode=ug&amp;o_ids=%1&amp;edm_log_data=x">
+  Your package has arrived</a><img alt="Honda Steering Wheel Emblem Badge, chrome">)";
+
+// One message as the Gmail API sends it in format=full.
+QByteArray gmailMessage(const QString &id, const QString &subject, const QString &html, const QDateTime &when) {
+    const QJsonObject payload{{"mimeType", "text/html"},
+                              {"headers", QJsonArray{QJsonObject{{"name", "Subject"}, {"value", subject}}}},
+                              {"body", QJsonObject{{"data", QString::fromLatin1(html.toUtf8().toBase64(QByteArray::Base64UrlEncoding))}}}};
+    return QJsonDocument(QJsonObject{{"id", id}, {"internalDate", QString::number(when.toMSecsSinceEpoch())}, {"payload", payload}}).toJson();
+}
 
 // QTest::keyClicks only takes widgets; a QQuickWindow gets one key at a time.
 void type(QWindow *window, const QString &text) {
@@ -192,9 +210,158 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 
 class ParcelTests : public QObject {
     Q_OBJECT
+    QTemporaryDir m_noSecret;
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // Never the real keyring or Google client: no test reads real mail.
+        qputenv("PARCEL_SECRET_FILE", m_noSecret.filePath("token").toUtf8());
+        qputenv("PARCEL_GOOGLE_CLIENT", m_noSecret.filePath("client.json").toUtf8());
+    }
+
+    void mailReadsAliExpressEmails() {
+        const QDateTime when = QDateTime::currentDateTime();
+        Mail::Notice n = Mail::read("Order 1124674187796251: order confirmed", orderHtml.arg("1124674187796251"), when);
+        QCOMPARE(n.kind, Mail::Notice::Ordered);
+        QCOMPARE(n.orders, QStringList{"1124674187796251"});
+        QCOMPARE(n.name, QString("Roborock Dust Bag"));
+
+        n = Mail::read("Package DSVPH006864793: in your country/region", packageHtml.arg("1124524261106251%2C1124524261116251"), when);
+        QCOMPARE(n.kind, Mail::Notice::Package);
+        QCOMPARE(n.number, QString("DSVPH006864793"));
+        QCOMPARE(n.orders, (QStringList{"1124524261106251", "1124524261116251"}));
+        QCOMPARE(n.status, QString("transit"));
+        QCOMPARE(n.summary, QString("In your country/region"));
+        QCOMPARE(n.name, QString("Honda Steering Wheel Emblem Badge"));
+        QCOMPARE(Mail::shortName("ABS Car Hood Front Bonnet Gri..."), QString("ABS Car Hood Front Bonnet"));
+        QCOMPARE(Mail::shortName("1pcs 3D ABS high quality for cars..."), QString("3D ABS"));
+        QCOMPARE(Mail::shortName("Hi Vis Reflective Safety T Shirt Men..."), QString("Hi Vis Reflective Safety T Shirt"));
+
+        n = Mail::read("Package RS1280990946Y is ready for pickup", packageHtml.arg("1"), when);
+        QCOMPARE(n.status, QString("pickup"));
+        QCOMPARE(n.summary, QString("Ready for pickup"));
+        QCOMPARE(Mail::read("Package LP1 has an update", {}, when).summary, QString());
+
+        QCOMPARE(Mail::read("Order 3025409346446251 has shipped", {}, when).kind, Mail::Notice::Shipped);
+        QCOMPARE(Mail::read("Order 3025409346446251: order cancelled", {}, when).kind, Mail::Notice::Cancelled);
+        QCOMPARE(Mail::read("Order 8006065466536251 has been finished", {}, when).kind, Mail::Notice::None);
+        QCOMPARE(Mail::read("You have a message from a seller!", {}, when).kind, Mail::Notice::None);
+        QCOMPARE(Mail::read("Your delayed delivery coupon code", {}, when).kind, Mail::Notice::None);
+    }
+
+    void mailAddsOrdersAndTrackingNumbers() {
+        QTemporaryDir dir;
+        Store store(dir.filePath("parcels.json"));
+        const QDateTime now = QDateTime::currentDateTime();
+        auto notice = [&](Mail::Notice::Kind kind, const QStringList &orders, const QString &number, int daysAgo,
+                          const QString &status = "transit") {
+            Mail::Notice n;
+            n.kind = kind;
+            n.orders = orders;
+            n.number = number;
+            n.status = status;
+            n.name = "Item " + orders.value(0);
+            n.when = now.addDays(-daysAgo);
+            return n;
+        };
+        QVERIFY(store.add("OLD1", "Lamp", "aliexpress", "900"));
+        QVERIFY(store.setArchived("OLD1", true));
+        QVERIFY(store.addOrder("777", "Gone", "aliexpress"));
+        QVERIFY(store.remove("777"));
+
+        const int changed = Mail::apply(store, {
+            // Out of order on purpose: apply sorts them by date.
+            notice(Mail::Notice::Package, {"100", "101"}, "LP100", 2),
+            notice(Mail::Notice::Ordered, {"100"}, {}, 5),
+            notice(Mail::Notice::Ordered, {"101"}, {}, 5),
+            notice(Mail::Notice::Ordered, {"200"}, {}, 1),
+            notice(Mail::Notice::Ordered, {"300"}, {}, 40),           // too old to add
+            notice(Mail::Notice::Ordered, {"777"}, {}, 1),            // removed by the user
+            notice(Mail::Notice::Package, {"900"}, "OLD1", 1, "pickup"),  // archived
+            notice(Mail::Notice::Ordered, {"400"}, {}, 3),
+            notice(Mail::Notice::Cancelled, {"400"}, {}, 2),
+            notice(Mail::Notice::Package, {"500"}, "LP500", 10, "delivered"),  // done before it was listed
+        }, now);
+
+        QStringList numbers;
+        for (const auto &value : store.parcels())
+            numbers << value.toObject().value("number").toString();
+        QCOMPARE(numbers, (QStringList{"OLD1", "LP100", "200"}));
+        QCOMPARE(changed, 2);
+        const QJsonObject shipped = store.parcels()[store.indexOf("LP100")].toObject();
+        QCOMPARE(shipped.value("order").toString(), QString("100"));
+        QCOMPARE(shipped.value("name").toString(), QString("Item 100"));
+        QCOMPARE(shipped.value("status").toString(), QString("transit"));
+        QVERIFY(!shipped.contains("unshipped"));
+        QVERIFY(store.parcels()[store.indexOf("200")].toObject().value("unshipped").toBool());
+        QCOMPARE(store.parcels()[store.indexOf("OLD1")].toObject().value("status").toString(), QString("pending"));
+
+        // Cainiao's tracking wins over what a later email's subject says.
+        QVERIFY(store.update("LP100", {{"tracker", "cainiao"}, {"status", "pickup"}}));
+        Mail::apply(store, {notice(Mail::Notice::Package, {"100"}, "LP100", 0, "transit")}, now);
+        QCOMPARE(store.parcels()[store.indexOf("LP100")].toObject().value("status").toString(), QString("pickup"));
+    }
+
+    void updateReadsGmailThenCainiao() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("gmail/messages"));
+        QVERIFY(QDir(dir.path()).mkpath("cainiao"));
+        QVERIFY(write(dir.filePath("cainiao/LP00001.json"), cainiaoPickup));
+        const QDateTime when = QDateTime::currentDateTime().addDays(-1);
+        QVERIFY(write(dir.filePath("gmail/messages.json"), R"({"messages":[{"id":"m2"},{"id":"m1"}]})"));
+        QVERIFY(write(dir.filePath("gmail/messages/m1.json"),
+                      gmailMessage("m1", "Order 1124674187796251: order confirmed", orderHtml.arg("1124674187796251"), when)));
+        QVERIFY(write(dir.filePath("gmail/messages/m2.json"),
+                      gmailMessage("m2", "Package LP00001: left the departure region", packageHtml.arg("1124674187796251"), when.addSecs(60))));
+
+        Backend backend(dir.filePath("parcels.json"), dir.filePath("claude"), dir.filePath("parcel"),
+                        QUrl::fromLocalFile(dir.filePath("cainiao")).toString(), QUrl::fromLocalFile(dir.filePath("gmail")).toString());
+        QVERIFY(!backend.mailConnected());
+        backend.google().setAccessToken("token", QDateTime::currentDateTime().addSecs(3600));
+        QVERIFY(backend.mailConnected());
+
+        backend.updateTracking();
+        QVERIFY(backend.updating());
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY2(backend.error().isEmpty(), qPrintable(backend.error()));
+        QCOMPARE(backend.parcels().size(), 1);
+        const QVariantMap parcel = backend.parcels().first().toMap();
+        QCOMPARE(parcel.value("number").toString(), QString("LP00001"));
+        QCOMPARE(parcel.value("order").toString(), QString("1124674187796251"));
+        QCOMPARE(parcel.value("name").toString(), QString("Roborock Dust Bag"));
+        // Then Cainiao, which knows the number by now.
+        QCOMPARE(parcel.value("status").toString(), QString("pickup"));
+        QCOMPARE(parcel.value("tracker").toString(), QString("cainiao"));
+        QVERIFY(!backend.lastRefresh().isEmpty());
+
+        // Read emails aren't fetched again.
+        QVERIFY(QFile::remove(dir.filePath("gmail/messages/m1.json")));
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY2(backend.error().isEmpty(), qPrintable(backend.error()));
+
+        // A failed check says so, and Cainiao still runs.
+        QVERIFY(QFile::remove(dir.filePath("gmail/messages.json")));
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY(backend.error().contains("Gmail"));
+    }
+
+    void refreshCantTouchTheGmailConnection() {
+        QTemporaryDir dir;
+        qputenv("PARCEL_DATA", dir.filePath("parcels.json").toUtf8());
+        qputenv("PARCEL_REFRESH", "1");
+        QString out, err;
+        QTextStream o(&out), e(&err);
+        QCOMPARE(Cli::run({"mail", "disconnect"}, o, e), 1);
+        qunsetenv("PARCEL_REFRESH");
+        e.flush();
+        QVERIFY(err.contains("refresh"));
+        QCOMPARE(Cli::run({"mail", "status"}, o, e), 0);
+        o.flush();
+        QVERIFY(out.contains("isn't connected"));
+    }
 
     void storeAddsUpdatesAndRemoves() {
         QTemporaryDir dir;

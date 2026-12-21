@@ -128,6 +128,7 @@ ApplicationWindow {
     Shortcut { sequence: "L"; enabled: !win.typing; onActivated: backend.openLog() }
     Shortcut { sequence: "U"; enabled: !win.typing && !backend.updating; onActivated: backend.updateTracking() }
     Shortcut { sequence: "R"; enabled: !win.typing && !backend.refreshing; onActivated: backend.refresh() }
+    Shortcut { sequence: "G"; enabled: !win.typing && !backend.mailConnected && !backend.mailConnecting; onActivated: backend.connectMail() }
     Shortcut { sequence: "Escape"; enabled: !win.typing && backend.refreshing; onActivated: backend.cancelRefresh() }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.select(parcelList.currentIndex - 1) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.select(parcelList.currentIndex + 1) }
@@ -233,6 +234,16 @@ ApplicationWindow {
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
                         onClicked: addDialog.open()
+                    }
+                    Button {
+                        objectName: "gmailButton"
+                        text: qsTr("Connect Gmail")
+                        flat: true
+                        visible: !backend.mailConnected
+                        enabled: !backend.mailConnecting
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: backend.connectMail()
                     }
                     Button {
                         objectName: "updateButton"
@@ -352,7 +363,7 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         color: win.muted
                         text: win.showArchive ? qsTr("Nothing archived yet.\nPress E on a delivered parcel to move it here.")
-                              : qsTr("No parcels yet.\nPress R to fetch your AliExpress orders, or A to add a tracking number.")
+                              : qsTr("No parcels yet.\nPress G to read your AliExpress orders from Gmail, R to have Claude fetch them, or A to add a tracking number.")
                     }
                 }
 
@@ -635,8 +646,9 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "A", action: qsTr("Add a tracking number") },
-                    { keys: "U", action: qsTr("Update tracking from Cainiao") },
-                    { keys: "R", action: qsTr("Find new orders with Claude in Chrome") },
+                    { keys: "U", action: qsTr("Update: AliExpress emails, then tracking from Cainiao") },
+                    { keys: "G", action: qsTr("Connect Gmail, to read AliExpress's emails") },
+                    { keys: "R", action: qsTr("Find new orders with Claude in Chrome, if all else fails") },
                     { keys: "Esc", action: qsTr("Stop the refresh") },
                     { keys: "↑ ↓", action: qsTr("Pick a parcel") },
                     { keys: "O", action: qsTr("Open the tracking page, or the order") },

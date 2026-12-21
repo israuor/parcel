@@ -36,6 +36,9 @@ public:
     // marked "unshipped", until add() is given a tracking number for the
     // same order and takes its place.
     bool addOrder(const QString &order, const QString &name, const QString &source);
+    // Drops an order still waiting to ship (it shipped in another order's
+    // package, or was cancelled), without remembering it as removed.
+    bool dropOrder(const QString &order);
     // Removes a parcel and remembers its number and order, so a refresh
     // doesn't bring it back from the shop's order list.
     bool remove(const QString &number);

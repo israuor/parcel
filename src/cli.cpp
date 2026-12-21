@@ -5,6 +5,7 @@
 #include <QJsonObject>
 
 #include "backend.h"
+#include "mail.h"
 #include "store.h"
 
 #include <QCoreApplication>
@@ -22,7 +23,12 @@ const char *usage =
     "                     [--events JSON-ARRAY]\n"
     "       parcel archive <number>\n"
     "       parcel unarchive <number>\n"
-    "       parcel track             fetch tracking from Cainiao for parcels not yet delivered\n"
+    "       parcel track             read new AliExpress emails (with Gmail connected), then fetch\n"
+    "                                tracking from Cainiao for parcels not yet delivered\n"
+    "       parcel mail connect      give Parcel read-only access to Gmail (opens the browser)\n"
+    "       parcel mail disconnect   forget that access\n"
+    "       parcel mail status       say whether Gmail is connected\n"
+    "       parcel mail show <id>    show what Parcel reads from one email (html <id>: its HTML)\n"
     "       parcel remove <number>\n"
     "       parcel removed [--json]   numbers and orders the user removed\n"
     "Data: $PARCEL_DATA, or ~/.local/share/parcel/parcels.json\n";
@@ -124,6 +130,74 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
                 << p.value("summary").toString() << "\n";
         }
         return 0;
+    }
+
+    if (command == "mail") {
+        // A refresh's Claude records parcels; it has no business here.
+        if (!qEnvironmentVariable("PARCEL_REFRESH").isEmpty()) {
+            err << "parcel: mail commands aren't for a refresh\n";
+            return 1;
+        }
+        const QString sub = p.words.value(0);
+        Backend backend(store.path());
+        if (sub == "status") {
+            out << (backend.mailConnected() ? "Gmail is connected (read-only).\n" : "Gmail isn't connected: run parcel mail connect.\n");
+            return 0;
+        }
+        if (sub == "disconnect") {
+            backend.disconnectMail();
+            out << "ok\n";
+            return 0;
+        }
+        if (sub == "connect") {
+            QEventLoop loop;
+            QString failure;
+            QObject::connect(&backend.google(), &GoogleAuth::failed, &loop, [&](const QString &why) {
+                failure = why;
+                loop.quit();
+            });
+            QObject::connect(&backend.google(), &GoogleAuth::connectedChanged, &loop, &QEventLoop::quit);
+            out << "Sign in to Google in the browser that opens…\n";
+            out.flush();
+            backend.google().connectAccount();
+            if (backend.google().connecting())
+                loop.exec();
+            if (!backend.mailConnected()) {
+                err << "parcel: " << (failure.isEmpty() ? QStringLiteral("Gmail wasn't connected") : failure) << "\n";
+                return 1;
+            }
+            out << "Gmail is connected. parcel track, or the app, reads AliExpress's emails now.\n";
+            return 0;
+        }
+        if ((sub == "show" || sub == "html") && p.words.size() == 2) {
+            Gmail gmail(&backend.google());
+            QEventLoop loop;
+            QString subject, html, failure;
+            QObject::connect(&gmail, &Gmail::fetched, &loop, [&](const QString &s, const QString &h, const QString &e) {
+                subject = s;
+                html = h;
+                failure = e;
+                loop.quit();
+            });
+            gmail.fetch(p.words[1]);
+            loop.exec();
+            if (!failure.isEmpty()) {
+                err << "parcel: " << failure << "\n";
+                return 1;
+            }
+            if (sub == "html") {
+                out << html;
+                return 0;
+            }
+            const Mail::Notice n = Mail::read(subject, html, {});
+            static const char *kinds[] = {"none", "ordered", "shipped", "package", "cancelled"};
+            out << "Subject: " << subject << "\nKind: " << kinds[n.kind] << "\nOrders: " << n.orders.join(", ")
+                << "\nNumber: " << n.number << "\nName: " << n.name << "\nStatus: " << n.status
+                << "\nSummary: " << n.summary << "\n";
+            return 0;
+        }
+        err << "parcel: mail takes connect, disconnect, status, show <id> or html <id>\n" << usage;
+        return 1;
     }
 
     if (command == "removed") {
