@@ -14,6 +14,8 @@ A refresh can only read. Claude may use the browser and this app's own command, 
 | ↑ ↓ | Pick a parcel |
 | O | Open the tracking page |
 | C | Copy the tracking number |
+| E | Move to the archive, or restore from it |
+| Tab | Switch between parcels and the archive |
 | Del | Remove the parcel |
 | ? | Show the shortcuts |
 | Q | Quit |
@@ -25,8 +27,11 @@ parcel list [--json]
 parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon] [--order ID]
 parcel update <number> [--status pending|transit|pickup|delivered|problem] [--summary TEXT]
                        [--carrier TEXT] [--eta TEXT] [--name TEXT] [--events JSON-ARRAY]
+parcel archive|unarchive <number>
 parcel remove <number>
 ```
+
+Archived parcels stay in the app, under the Archive tab, and a refresh leaves them alone.
 
 Data lives in `~/.local/share/parcel/parcels.json` (or `$PARCEL_DATA`).
 

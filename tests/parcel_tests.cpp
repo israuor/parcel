@@ -217,6 +217,36 @@ private slots:
         QVERIFY(store.parcels().isEmpty());
     }
 
+    void archiveKeepsParcelsOutOfTheMainView() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("parcels.json");
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"));
+        QVERIFY(backend.add("AAA", "Lamp"));
+        QVERIFY(backend.add("BBB", "Desk"));
+        Store before(path);
+        QVERIFY(before.load());
+        const QString updated = before.parcels().first().toObject().value("updated").toString();
+
+        backend.archive("AAA", true);
+        QCOMPARE(backend.parcels().size(), 1);
+        QCOMPARE(backend.archived().size(), 1);
+        QCOMPARE(backend.archived().first().toMap().value("number").toString(), QString("AAA"));
+        // Archiving isn't tracking news.
+        Store after(path);
+        QVERIFY(after.load());
+        QCOMPARE(after.parcels().first().toObject().value("updated").toString(), updated);
+
+        backend.archive("AAA", false);
+        QCOMPARE(backend.parcels().size(), 2);
+        QVERIFY(backend.archived().isEmpty());
+
+        // Adding an archived number again brings it back.
+        backend.archive("BBB", true);
+        QVERIFY(backend.add("bbb", ""));
+        QCOMPARE(backend.parcels().size(), 2);
+        QVERIFY(backend.archived().isEmpty());
+    }
+
     void storeRefusesABrokenFile() {
         QTemporaryDir dir;
         QVERIFY(write(dir.filePath("parcels.json"), "{ not json"));
@@ -259,6 +289,12 @@ private slots:
         QCOMPARE(parcel.value("status").toString(), QString("pickup"));
         QCOMPARE(parcel.value("source").toString(), QString("aliexpress"));
         QCOMPARE(parcel.value("events").toArray().first().toObject().value("place").toString(), QString("Haifa"));
+
+        QCOMPARE(run({"archive", "RB123IL"}), 0);
+        QCOMPARE(run({"list"}, &out), 0);
+        QVERIFY(out.contains("(archived)"));
+        QCOMPARE(run({"unarchive", "RB123IL"}), 0);
+        QCOMPARE(run({"archive", "NOPE"}), 1);
 
         QCOMPARE(run({"remove", "RB123IL"}), 0);
         QCOMPARE(run({"remove", "RB123IL"}), 1);
@@ -567,6 +603,22 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!removeDialog->property("visible").toBool());
         QCOMPARE(backend.parcels().size(), 1);
+
+        // E archives it: it leaves the main view for the archive tab, and
+        // Tab switches to the archive, where E restores it.
+        QTest::keyClick(window, 'E');
+        QCOMPARE(backend.parcels().size(), 0);
+        QCOMPARE(backend.archived().size(), 1);
+        QTRY_VERIFY(empty->isVisible());
+        QCOMPARE(item(window->contentItem(), "archiveTab")->property("text").toString(), QString("Archive (1)"));
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_VERIFY(!empty->isVisible());
+        QCOMPARE(name->property("text").toString(), QString("Quiet keyboard"));
+        QCOMPARE(item(window->contentItem(), "archiveButton")->property("text").toString(), QString("Restore"));
+        QTest::keyClick(window, 'E');
+        QCOMPARE(backend.parcels().size(), 1);
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_VERIFY(!empty->isVisible());
 
         // The refresh button's caption reads on the accent.
         auto *button = item(window->contentItem(), "refreshButton");

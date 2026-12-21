@@ -14,6 +14,7 @@
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList parcels READ parcels NOTIFY parcelsChanged)
+    Q_PROPERTY(QVariantList archived READ archived NOTIFY parcelsChanged)
     Q_PROPERTY(QString lastRefresh READ lastRefresh NOTIFY parcelsChanged)
     Q_PROPERTY(bool refreshing READ refreshing NOTIFY refreshingChanged)
     Q_PROPERTY(QString progress READ progress NOTIFY progressChanged)
@@ -25,7 +26,9 @@ public:
                      const QString &self = {}, QObject *parent = nullptr);
     ~Backend() override;
 
+    // The main view's parcels, and the archived ones, each in its own list.
     QVariantList parcels() const { return m_parcels; }
+    QVariantList archived() const { return m_archived; }
     QString lastRefresh() const { return m_lastRefresh; }
     bool refreshing() const { return m_process.state() != QProcess::NotRunning; }
     QString progress() const { return m_progress; }
@@ -33,6 +36,7 @@ public:
 
     Q_INVOKABLE bool add(const QString &number, const QString &name);
     Q_INVOKABLE void remove(const QString &number);
+    Q_INVOKABLE void archive(const QString &number, bool archived);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void cancelRefresh();
     Q_INVOKABLE void openTracking(const QString &number) const;
@@ -62,6 +66,7 @@ private:
     QString m_claude;
     QString m_self;
     QVariantList m_parcels;
+    QVariantList m_archived;
     QString m_lastRefresh;
     QString m_progress;
     QString m_error;

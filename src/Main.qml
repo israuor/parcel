@@ -25,8 +25,12 @@ ApplicationWindow {
     // The selection follows the tracking number, not the row, because a
     // refresh re-sorts the list underneath it.
     property string selectedNumber: ""
+    // The main view or the archive: which list the left pane shows.
+    property bool showArchive: false
+    readonly property var currentList: showArchive ? backend.archived : backend.parcels
+    onShowArchiveChanged: select(0)
     readonly property var selected: {
-        const list = backend.parcels
+        const list = win.showArchive ? backend.archived : backend.parcels
         for (let i = 0; i < list.length; ++i)
             if (list[i].number === selectedNumber)
                 return list[i]
@@ -34,7 +38,7 @@ ApplicationWindow {
     }
 
     function select(index) {
-        const list = backend.parcels
+        const list = win.showArchive ? backend.archived : backend.parcels
         if (list.length === 0) {
             selectedNumber = ""
             return
@@ -44,7 +48,7 @@ ApplicationWindow {
         parcelList.currentIndex = i
     }
     function indexOfSelected() {
-        const list = backend.parcels
+        const list = win.showArchive ? backend.archived : backend.parcels
         for (let i = 0; i < list.length; ++i)
             if (list[i].number === selectedNumber)
                 return i
@@ -62,6 +66,16 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: select(0)
+
+    // Archives the selected parcel, or restores it in the archive, and keeps
+    // the selection on the row below it.
+    function toggleArchive() {
+        if (!selected)
+            return
+        const at = indexOfSelected()
+        backend.archive(selected.number, !showArchive)
+        select(at)
+    }
 
     function statusText(status) {
         switch (status) {
@@ -108,6 +122,8 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.select(parcelList.currentIndex + 1) }
     Shortcut { sequence: "O"; enabled: !win.typing && win.selected !== null; onActivated: backend.openTracking(win.selected.number) }
     Shortcut { sequence: "C"; enabled: !win.typing && win.selected !== null; onActivated: backend.copy(win.selected.number) }
+    Shortcut { sequence: "E"; enabled: !win.typing && win.selected !== null; onActivated: win.toggleArchive() }
+    Shortcut { sequence: "Tab"; enabled: !win.typing; onActivated: win.showArchive = !win.showArchive }
     Shortcut { sequence: "Delete"; enabled: !win.typing && win.selected !== null; onActivated: removeDialog.open() }
 
     // A button whose caption reads on the accent: Material colors a
@@ -163,10 +179,27 @@ ApplicationWindow {
                     anchors.rightMargin: 12
                     spacing: 12
 
-                    Label {
-                        text: qsTr("Parcels")
-                        font.pixelSize: 20
-                        font.bold: true
+                    TabBar {
+                        id: tabs
+                        objectName: "tabs"
+                        Layout.alignment: Qt.AlignBottom
+                        currentIndex: win.showArchive ? 1 : 0
+                        background: null
+                        TabButton {
+                            text: qsTr("Parcels")
+                            width: implicitWidth
+                            focusPolicy: Qt.NoFocus
+                            font.bold: true
+                            onClicked: win.showArchive = false
+                        }
+                        TabButton {
+                            objectName: "archiveTab"
+                            text: backend.archived.length > 0 ? qsTr("Archive (%1)").arg(backend.archived.length) : qsTr("Archive")
+                            width: implicitWidth
+                            focusPolicy: Qt.NoFocus
+                            font.bold: true
+                            onClicked: win.showArchive = true
+                        }
                     }
                     BusyIndicator {
                         Layout.preferredWidth: 28
@@ -235,7 +268,7 @@ ApplicationWindow {
                         anchors.margins: 8
                         clip: true
                         spacing: 2
-                        model: backend.parcels
+                        model: win.currentList
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar {}
 
@@ -297,7 +330,8 @@ ApplicationWindow {
                         verticalAlignment: Text.AlignVCenter
                         wrapMode: Text.Wrap
                         color: win.muted
-                        text: qsTr("No parcels yet.\nPress A to add a tracking number, or R to fetch your AliExpress and Amazon orders.")
+                        text: win.showArchive ? qsTr("Nothing archived yet.\nPress E on a delivered parcel to move it here.")
+                              : qsTr("No parcels yet.\nPress A to add a tracking number, or R to fetch your AliExpress and Amazon orders.")
                     }
                 }
 
@@ -432,7 +466,7 @@ ApplicationWindow {
                             Label {
                                 anchors.centerIn: parent
                                 visible: events.count === 0
-                                text: qsTr("No tracking events yet. Press R to check.")
+                                text: win.showArchive ? qsTr("No tracking events.") : qsTr("No tracking events yet. Press R to check.")
                                 color: win.muted
                             }
                         }
@@ -452,6 +486,14 @@ ApplicationWindow {
                                 onClicked: backend.copy(win.selected.number)
                             }
                             Item { Layout.fillWidth: true }
+                            Button {
+                                objectName: "archiveButton"
+                                text: win.showArchive ? qsTr("Restore") : qsTr("Move to archive")
+                                flat: true
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: win.toggleArchive()
+                            }
                             Button {
                                 text: qsTr("Remove")
                                 flat: true
@@ -488,6 +530,7 @@ ApplicationWindow {
         onAccepted: {
             const number = numberField.text.trim()
             if (backend.add(number, nameField.text.trim())) {
+                win.showArchive = false
                 win.selectedNumber = number.replace(/\s/g, "").toUpperCase()
                 win.select(win.indexOfSelected())
             }
@@ -576,6 +619,8 @@ ApplicationWindow {
                     { keys: "↑ ↓", action: qsTr("Pick a parcel") },
                     { keys: "O", action: qsTr("Open the tracking page") },
                     { keys: "C", action: qsTr("Copy the tracking number") },
+                    { keys: "E", action: qsTr("Archive or restore the parcel") },
+                    { keys: "Tab", action: qsTr("Switch between parcels and the archive") },
                     { keys: "Del", action: qsTr("Remove the parcel") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

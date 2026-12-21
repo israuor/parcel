@@ -96,13 +96,14 @@ void Backend::reload() {
             return ra < rb;
         return a.value("added").toString() > b.value("added").toString();
     });
-    QVariantList parcels;
+    QVariantList parcels, archived;
     for (const auto &map : list)
-        parcels << map;
+        (map.value("archived").toBool() ? archived : parcels) << map;
 
-    if (parcels == m_parcels && store.lastRefresh() == m_lastRefresh)
+    if (parcels == m_parcels && archived == m_archived && store.lastRefresh() == m_lastRefresh)
         return;
     m_parcels = parcels;
+    m_archived = archived;
     m_lastRefresh = store.lastRefresh();
     emit parcelsChanged();
 }
@@ -123,11 +124,16 @@ bool Backend::add(const QString &number, const QString &name) {
     if (Store::normalized(number).isEmpty())
         return false;
     setError({});
-    return change([&](Store &store) { return store.add(number, name, "manual", {}); });
+    // Adding a number again brings it back from the archive.
+    return change([&](Store &store) { return store.add(number, name, "manual", {}) && store.setArchived(number, false); });
 }
 
 void Backend::remove(const QString &number) {
     change([&](Store &store) { return store.remove(number); });
+}
+
+void Backend::archive(const QString &number, bool archived) {
+    change([&](Store &store) { return store.setArchived(number, archived); });
 }
 
 QString Backend::refreshPrompt() const {

@@ -108,6 +108,19 @@ bool Store::update(const QString &number, const QJsonObject &fields) {
     return true;
 }
 
+bool Store::setArchived(const QString &number, bool archived) {
+    const int at = indexOf(number);
+    if (at < 0)
+        return false;
+    QJsonObject parcel = m_parcels[at].toObject();
+    if (archived)
+        parcel.insert("archived", true);
+    else
+        parcel.remove("archived");
+    m_parcels[at] = parcel;
+    return true;
+}
+
 bool Store::remove(const QString &number) {
     const int at = indexOf(number);
     if (at < 0)

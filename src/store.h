@@ -33,6 +33,9 @@ public:
     // events, …) and stamps it as updated now.
     bool update(const QString &number, const QJsonObject &fields);
     bool remove(const QString &number);
+    // Moves a parcel to the archive or back. Unlike update, it leaves the
+    // tracking's "updated" time alone.
+    bool setArchived(const QString &number, bool archived);
 
     static QString normalized(const QString &number);
     static const QStringList &statuses();

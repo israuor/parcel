@@ -15,6 +15,8 @@ const char *usage =
     "       parcel update <number> [--status pending|transit|pickup|delivered|problem]\n"
     "                     [--summary TEXT] [--carrier TEXT] [--eta TEXT] [--name TEXT]\n"
     "                     [--events JSON-ARRAY]\n"
+    "       parcel archive <number>\n"
+    "       parcel unarchive <number>\n"
     "       parcel remove <number>\n"
     "Data: $PARCEL_DATA, or ~/.local/share/parcel/parcels.json\n";
 
@@ -87,7 +89,8 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         } else {
             for (const auto &value : store.parcels()) {
                 const QJsonObject o = value.toObject();
-                out << o.value("number").toString() << "\t" << o.value("status").toString() << "\t"
+                out << o.value("number").toString() << "\t" << o.value("status").toString()
+                    << (o.value("archived").toBool() ? " (archived)" : "") << "\t"
                     << o.value("name").toString() << "\t" << o.value("summary").toString() << "\n";
             }
         }
@@ -129,6 +132,11 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         }
         if (!store.update(number, fields)) {
             err << "parcel: " << number << " is not tracked; add it first\n";
+            return 1;
+        }
+    } else if (command == "archive" || command == "unarchive") {
+        if (!store.setArchived(number, command == "archive")) {
+            err << "parcel: " << number << " is not tracked\n";
             return 1;
         }
     } else if (command == "remove") {
