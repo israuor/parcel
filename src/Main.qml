@@ -115,6 +115,7 @@ ApplicationWindow {
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: addDialog.open() }
+    Shortcut { sequence: "L"; enabled: !win.typing; onActivated: backend.openLog() }
     Shortcut { sequence: "U"; enabled: !win.typing && !backend.updating; onActivated: backend.updateTracking() }
     Shortcut { sequence: "R"; enabled: !win.typing && !backend.refreshing; onActivated: backend.refresh() }
     Shortcut { sequence: "Escape"; enabled: !win.typing && backend.refreshing; onActivated: backend.cancelRefresh() }
@@ -632,6 +633,7 @@ ApplicationWindow {
                     { keys: "E", action: qsTr("Archive or restore the parcel") },
                     { keys: "Tab", action: qsTr("Switch between parcels and the archive") },
                     { keys: "Del", action: qsTr("Remove the parcel") },
+                    { keys: "L", action: qsTr("Open the last refresh's log") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

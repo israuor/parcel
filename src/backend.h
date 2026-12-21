@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFile>
 #include <QFileSystemWatcher>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -52,6 +53,10 @@ public:
     Q_INVOKABLE void cancelRefresh();
     Q_INVOKABLE void openTracking(const QString &number) const;
     Q_INVOKABLE void copy(const QString &text) const;
+    // Each refresh writes what Claude did to refresh.log beside the data
+    // (the one before it is kept as refresh.log.1); this opens it.
+    Q_INVOKABLE void openLog() const;
+    QString logPath() const;
 
     // What a refresh runs: the prompt, with this binary's path in it, and
     // claude's arguments, which allow only Chrome and that binary.
@@ -74,6 +79,7 @@ private:
     void readOutput();
     void finished(int exitCode, QProcess::ExitStatus status);
     void tracked(const QString &number, QNetworkReply *reply);
+    void log(const QString &line);
 
     QString m_dataPath;
     QString m_claude;
@@ -95,4 +101,5 @@ private:
     int m_failed = 0;
     int m_asked = 0;
     bool m_trackingFailed = false;
+    QFile m_log;
 };

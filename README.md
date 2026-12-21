@@ -23,6 +23,7 @@ A refresh can only read. Claude may use the browser and this app's own command, 
 | E | Move to the archive, or restore from it |
 | Tab | Switch between parcels and the archive |
 | Del | Remove the parcel |
+| L | Open the last refresh's log |
 | ? | Show the shortcuts |
 | Q | Quit |
 
@@ -40,7 +41,7 @@ parcel remove <number>
 
 Archived parcels stay in the app, under the Archive tab, and a refresh leaves them alone. A removed parcel is remembered (`parcel removed`), so a refresh never adds it back from the shop; adding its number by hand tracks it again.
 
-Data lives in `~/.local/share/parcel/parcels.json` (or `$PARCEL_DATA`).
+Data lives in `~/.local/share/parcel/parcels.json` (or `$PARCEL_DATA`). Each refresh writes what Claude did (pages, commands, errors, cost) to `refresh.log` beside it; the one before is kept as `refresh.log.1`.
 
 ## Install
 

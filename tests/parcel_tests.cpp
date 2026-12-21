@@ -422,6 +422,19 @@ private slots:
         QVERIFY(backend.error().isEmpty());
         QVERIFY(!backend.lastRefresh().isEmpty());
 
+        // The log says what Claude did, and the one before it is kept.
+        QFile log(backend.logPath());
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QString written = QString::fromUtf8(log.readAll());
+        QVERIFY(written.contains("Refresh started"));
+        QVERIFY(written.contains("https://www.aliexpress.com/p/order/index.html"));
+        QVERIFY(written.contains("Updated 2 parcels."));
+        QVERIFY(written.contains("claude exited with 0"));
+        log.close();
+        backend.refresh();
+        QTRY_VERIFY(!backend.refreshing());
+        QVERIFY(QFile::exists(backend.logPath() + ".1"));
+
         QFile args(dir.filePath("args"));
         QVERIFY(args.open(QIODevice::ReadOnly));
         const QString recorded = QString::fromUtf8(args.readAll());

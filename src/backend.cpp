@@ -51,6 +51,10 @@ Backend::Backend(const QString &dataPath, const QString &claude, const QString &
     connect(&m_hourly, &QTimer::timeout, this, &Backend::updateTracking);
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &Backend::readOutput);
+    connect(&m_process, &QProcess::readyReadStandardError, this, [this] {
+        for (const QString &line : QString::fromUtf8(m_process.readAllStandardError()).split('\n', Qt::SkipEmptyParts))
+            log("stderr: " + line);
+    });
     connect(&m_process, &QProcess::finished, this, &Backend::finished);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
@@ -251,6 +255,14 @@ void Backend::refresh() {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("PARCEL_DATA", m_dataPath);
     m_process.setProcessEnvironment(env);
+    // The last two refreshes' logs, so a bad one can be compared with the
+    // one before it.
+    m_log.close();
+    QFile::remove(logPath() + ".1");
+    QFile::rename(logPath(), logPath() + ".1");
+    m_log.setFileName(logPath());
+    if (m_log.open(QIODevice::WriteOnly | QIODevice::Text))
+        log("Refresh started: " + m_claude);
     m_process.start(m_claude, refreshArguments());
 }
 
@@ -270,6 +282,24 @@ void Backend::readOutput() {
         const QString type = event.value("type").toString();
         if (type == "result") {
             m_result = event.value("result").toString().trimmed();
+            log(QStringLiteral("Result (%1, %2 s, $%3): %4")
+                    .arg(event.value("subtype").toString())
+                    .arg(event.value("duration_ms").toDouble() / 1000, 0, 'f', 0)
+                    .arg(event.value("total_cost_usd").toDouble(), 0, 'f', 2)
+                    .arg(m_result));
+            continue;
+        }
+        // What the tools answered: only failures are worth a line.
+        if (type == "user") {
+            for (const auto &value : event.value("message").toObject().value("content").toArray()) {
+                const QJsonObject part = value.toObject();
+                if (part.value("type") == "tool_result" && part.value("is_error").toBool()) {
+                    const QJsonValue content = part.value("content");
+                    const QString text = content.isString() ? content.toString()
+                                                            : QString::fromUtf8(QJsonDocument(content.toArray()).toJson(QJsonDocument::Compact));
+                    log("  tool error: " + text.simplified().left(400));
+                }
+            }
             continue;
         }
         if (type != "assistant")
@@ -278,10 +308,18 @@ void Backend::readOutput() {
         for (const auto &value : event.value("message").toObject().value("content").toArray()) {
             const QJsonObject part = value.toObject();
             if (part.value("type") == "tool_use") {
-                const QString url = part.value("input").toObject().value("url").toString();
+                const QJsonObject input = part.value("input").toObject();
+                const QString name = part.value("name").toString().section("__", -1);
+                QString detail = input.value("url").toString();
+                for (const QString key : {"command", "action", "text", "query"})
+                    if (detail.isEmpty())
+                        detail = input.value(key).toString();
+                log("> " + name + (detail.isEmpty() ? QString() : ": " + detail.simplified().left(400)));
+                const QString url = input.value("url").toString();
                 if (!url.isEmpty())
                     setProgress(tr("Reading %1…").arg(QUrl(url).host()));
             } else if (part.value("type") == "text") {
+                log(part.value("text").toString().trimmed());
                 const QString text = part.value("text").toString().trimmed().section('\n', 0, 0);
                 if (!text.isEmpty())
                     setProgress(text);
@@ -291,6 +329,9 @@ void Backend::readOutput() {
 }
 
 void Backend::finished(int exitCode, QProcess::ExitStatus status) {
+    log(m_cancelled ? QStringLiteral("Stopped by the user.")
+                    : QStringLiteral("claude exited with %1%2").arg(exitCode).arg(status == QProcess::CrashExit ? " (crashed)" : ""));
+    m_log.close();
     if (m_cancelled) {
         setProgress(tr("Refresh stopped."));
     } else if (status != QProcess::NormalExit || exitCode != 0) {
@@ -314,6 +355,26 @@ void Backend::finished(int exitCode, QProcess::ExitStatus status) {
 
 void Backend::openTracking(const QString &number) const {
     QDesktopServices::openUrl(QUrl("https://parcelsapp.com/en/tracking/" + QUrl::toPercentEncoding(number)));
+}
+
+QString Backend::logPath() const {
+    return QFileInfo(m_dataPath).absolutePath() + "/refresh.log";
+}
+
+void Backend::openLog() const {
+    if (!QFile::exists(logPath())) {
+        const_cast<Backend *>(this)->setError(tr("There is no refresh log yet. It is written while R runs."));
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(logPath()));
+}
+
+void Backend::log(const QString &line) {
+    if (!m_log.isOpen() || line.isEmpty())
+        return;
+    const QString stamp = QDateTime::currentDateTime().toString("HH:mm:ss");
+    m_log.write((stamp + "  " + QString(line).replace('\n', "\n          ") + "\n").toUtf8());
+    m_log.flush();
 }
 
 void Backend::copy(const QString &text) const {
