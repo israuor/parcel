@@ -11,7 +11,7 @@ namespace {
 const char *usage =
     "Usage: parcel [open]\n"
     "       parcel list [--json]\n"
-    "       parcel add <number> [--name TEXT] [--source manual|aliexpress|amazon] [--order ID]\n"
+    "       parcel add <number> [--name TEXT] [--source manual|aliexpress] [--order ID]\n"
     "       parcel update <number> [--status pending|transit|pickup|delivered|problem]\n"
     "                     [--summary TEXT] [--carrier TEXT] [--eta TEXT] [--name TEXT]\n"
     "                     [--events JSON-ARRAY]\n"
@@ -117,7 +117,7 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
 
     if (command == "add") {
         const QString source = p.options.value("source", "manual");
-        if (!QStringList{"manual", "aliexpress", "amazon"}.contains(source)) {
+        if (!QStringList{"manual", "aliexpress"}.contains(source)) {
             err << "parcel: unknown source " << source << "\n";
             return 1;
         }

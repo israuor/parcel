@@ -280,6 +280,7 @@ private slots:
         QCOMPARE(run({"update", "RB123IL", "--events", "nope"}), 1);
         QCOMPARE(run({"update", "OTHER", "--status", "transit"}), 1);
         QCOMPARE(run({"add", "X1", "--source", "ebay"}), 1);
+        QCOMPARE(run({"add", "X1", "--source", "amazon"}), 1);
         QCOMPARE(run({"add", "X1", "--colour", "red"}), 1);
 
         QCOMPARE(run({"list", "--json"}, &out), 0);
@@ -319,19 +320,12 @@ private slots:
         QVERIFY(backend.parcels().isEmpty());
         QVERIFY(backend.add("AAA", "First"));
         QVERIFY(!backend.add(" ", "Empty"));
-        QVERIFY(backend.add("ZZZ", "Shoes", "amazon"));
-        QString source;
-        for (const auto &p : backend.parcels())
-            if (p.toMap().value("number") == "ZZZ")
-                source = p.toMap().value("source").toString();
-        QCOMPARE(source, QString("amazon"));
-        backend.remove("ZZZ");
 
         // Another process (a refresh) writes the file; the window follows.
         Store store(path);
         QVERIFY(store.load());
-        QVERIFY(store.add("BBB", "Second", "amazon", {}));
-        QVERIFY(store.add("CCC", "Third", "amazon", {}));
+        QVERIFY(store.add("BBB", "Second", "aliexpress", {}));
+        QVERIFY(store.add("CCC", "Third", "aliexpress", {}));
         QVERIFY(store.update("AAA", {{"status", "delivered"}}));
         QVERIFY(store.update("CCC", {{"status", "problem"}}));
         QVERIFY(store.save());
@@ -363,7 +357,7 @@ private slots:
         QVERIFY(recorded.contains("Bash(/opt/parcel *)"));
         QVERIFY(recorded.contains("dontAsk"));
         QVERIFY(recorded.contains("/opt/parcel list --json"));
-        QVERIFY(recorded.contains("Don't open any Amazon site"));
+        QVERIFY(!recorded.contains("amazon"));
         QVERIFY(!recorded.contains("{{PARCEL}}"));
     }
 

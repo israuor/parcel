@@ -1,4 +1,4 @@
-// parcel — tracks parcels from AliExpress, Amazon and any carrier, refreshed
+// parcel — tracks parcels from AliExpress and any carrier, refreshed
 // on demand by Claude in Chrome.
 
 #include <QGuiApplication>

@@ -34,8 +34,7 @@ public:
     QString progress() const { return m_progress; }
     QString error() const { return m_error; }
 
-    // source is "manual", "aliexpress" or "amazon": where the parcel comes from.
-    Q_INVOKABLE bool add(const QString &number, const QString &name, const QString &source = "manual");
+    Q_INVOKABLE bool add(const QString &number, const QString &name);
     Q_INVOKABLE void remove(const QString &number);
     Q_INVOKABLE void archive(const QString &number, bool archived);
     Q_INVOKABLE void refresh();
