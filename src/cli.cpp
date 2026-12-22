@@ -104,7 +104,9 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
                 const QJsonObject o = value.toObject();
                 out << o.value("number").toString() << "\t" << o.value("status").toString()
                     << (o.value("archived").toBool() ? " (archived)" : "") << "\t"
-                    << o.value("name").toString() << "\t" << o.value("summary").toString() << "\n";
+                    << o.value("name").toString()
+                    << (o.value("items").toArray().size() > 1 ? QStringLiteral(" + %1 more").arg(o.value("items").toArray().size() - 1) : QString())
+                    << "\t" << o.value("summary").toString() << "\n";
             }
         }
         return 0;
@@ -196,6 +198,8 @@ int Cli::run(const QStringList &arguments, QTextStream &out, QTextStream &err) {
             out << "Subject: " << subject << "\nKind: " << kinds[n.kind] << "\nOrders: " << n.orders.join(", ")
                 << "\nNumber: " << n.number << "\nName: " << n.name << "\nStatus: " << n.status
                 << "\nSummary: " << n.summary << "\nCarrier: " << n.carrier << "\nExpected: " << n.eta << "\nLink: " << n.link << "\nImage: " << n.image << "\n";
+            for (const Mail::Item &item : n.items)
+                out << "Item: " << item.order << "\t" << item.name << "\t" << item.image << "\n";
             return 0;
         }
         err << "parcel: mail takes connect, disconnect, status, show <id> or html <id>\n" << usage;

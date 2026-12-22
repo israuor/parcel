@@ -391,6 +391,67 @@ private slots:
         QCOMPARE(other.parcels().size(), 0);
     }
 
+    void ordersInOnePackageAreAllListed() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("parcels.json");
+        Store store(path);
+        const QDateTime now = QDateTime::currentDateTime();
+        const QString link = "<a href=\"https://www.aliexpress.com/ssr/1/x?a=b&amp;o_ids=%1&amp;edm_log_data=x\">";
+        const QString server = "https://ae-pic-a1.aliexpress-media.com/kf/";
+        auto listed = [&](const QString &order, const QString &picture, const QString &title) {
+            return link.arg(order) + "<img src=\"" + server + picture + ".jpg\"></a><span>\n  " + title + "\n </span><img src=\"" + server + "Sicon/54x54.png\">";
+        };
+        const QString html = link.arg("8100000000000011") + "Track packages</a>" + listed("8100000000000011", "Sone", "Phone Cover Protective For ...")
+                             + listed("8100000000000022", "Stwo", "Car Wheel Badge ...") + listed("8100000000000033", "Sthree", "Desk Lamp Shade ...")
+                             // Not ordered: it has no order of its own.
+                             + "<img src=\"" + server + "Sad.jpg\"><span>You may also like this ...</span>";
+        const Mail::Notice package = Mail::read("Package AP00000000000001 has an update", html, now.addSecs(-60));
+        QCOMPARE(package.items.size(), 3);
+        QCOMPARE(package.items[1].order, QString("8100000000000022"));
+        QCOMPARE(package.items[1].name, QString("Car Wheel Badge"));
+        QCOMPARE(package.items[1].image, server + "Stwo.jpg_220x220.jpg");
+
+        QVERIFY(store.addOrder("8100000000000011", "Phone cover", "aliexpress"));
+        QVERIFY(store.addOrder("8100000000000022", "My badge", "aliexpress"));
+        QVERIFY(store.addOrder("8100000000000099", "Elsewhere", "aliexpress"));
+        // Read twice, it says the same.
+        for (int i = 0; i < 2; ++i) {
+            Mail::apply(store, {package}, now);
+            QCOMPARE(store.parcels().size(), 2);
+            const QJsonObject parcel = store.parcels()[store.indexOf("AP00000000000001")].toObject();
+            QCOMPARE(parcel.value("order").toString(), QString("8100000000000011"));
+            QCOMPARE(parcel.value("name").toString(), QString("Phone cover"));
+            const QJsonArray items = parcel.value("items").toArray();
+            QCOMPARE(items.size(), 3);
+            QCOMPARE(items[0].toObject().value("name").toString(), QString("Phone cover"));
+            QCOMPARE(items[1].toObject().value("name").toString(), QString("My badge"));
+            QCOMPARE(items[1].toObject().value("image").toString(), server + "Stwo.jpg_220x220.jpg");
+            QCOMPARE(items[2].toObject().value("name").toString(), QString("Desk Lamp Shade"));
+        }
+
+        // A late email about one of the others, or a refresh, doesn't bring it back.
+        Mail::apply(store, {Mail::read("Order 8100000000000022: order shipped", {}, now)}, now);
+        QVERIFY(store.addOrder("8100000000000033", "Lamp", "aliexpress"));
+        QCOMPARE(store.parcels().size(), 2);
+
+        // A refresh that finds another order under the same number adds it.
+        QVERIFY(store.add("AP00000000000001", "Late one", "aliexpress", "8100000000000099"));
+        QCOMPARE(store.parcels().size(), 1);
+        QJsonObject parcel = store.parcels()[0].toObject();
+        QCOMPARE(parcel.value("order").toString(), QString("8100000000000011"));
+        QCOMPARE(parcel.value("items").toArray().size(), 4);
+        QCOMPARE(parcel.value("items").toArray()[3].toObject().value("name").toString(), QString("Elsewhere"));
+
+        // Removed, none of its orders comes back.
+        QVERIFY(store.remove("AP00000000000001"));
+        for (const QString order : {"8100000000000011", "8100000000000022", "8100000000000033", "8100000000000099"})
+            QVERIFY(store.wasRemoved({}, order));
+        Mail::apply(store, {package}, now);
+        QCOMPARE(store.parcels().size(), 0);
+        store.forget("AP00000000000001");
+        QVERIFY(store.removed().isEmpty());
+    }
+
     void mailFindsTheItemsPicture() {
         // Made-up addresses in each shop's shape: banners and icons first,
         // then the ordered item, then "you may also like" items.
@@ -1190,6 +1251,20 @@ private slots:
         QVERIFY(name);
         QCOMPARE(name->property("text").toString(), QString("Quiet keyboard"));
 
+        // A package with several orders says how many, and lists them.
+        auto *contents = item(window->contentItem(), "items");
+        QVERIFY(contents && !contents->isVisible());
+        {
+            Store store(dir.filePath("parcels.json"));
+            QVERIFY(store.load());
+            QVERIFY(store.add("RR123IL", {}, {}, "1"));
+            QVERIFY(store.addItems("RR123IL", {QJsonObject{{"order", "2"}, {"name", "Badge"}}, QJsonObject{{"order", "3"}, {"name", "Lamp"}}}));
+            QVERIFY(store.save());
+        }
+        QTRY_COMPARE(name->property("text").toString(), QString("Quiet keyboard + 2 more"));
+        QTRY_VERIFY(contents->isVisible());
+        QCOMPARE(contents->property("count").toInt(), 3);
+
         // Delete asks first; Escape keeps the parcel.
         auto *removeDialog = window->findChild<QObject *>("removeDialog");
         QTest::keyClick(window, Qt::Key_Delete);
@@ -1207,7 +1282,7 @@ private slots:
         QCOMPARE(item(window->contentItem(), "archiveTab")->property("text").toString(), QString("Archive (1)"));
         QTest::keyClick(window, Qt::Key_Tab);
         QTRY_VERIFY(!empty->isVisible());
-        QCOMPARE(name->property("text").toString(), QString("Quiet keyboard"));
+        QCOMPARE(name->property("text").toString(), QString("Quiet keyboard + 2 more"));
         QCOMPARE(item(window->contentItem(), "archiveButton")->property("text").toString(), QString("Restore"));
         QTest::keyClick(window, 'E');
         QCOMPARE(backend.parcels().size(), 1);

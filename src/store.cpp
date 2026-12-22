@@ -101,12 +101,15 @@ bool Store::add(const QString &number, const QString &name, const QString &sourc
         }
     }
     QJsonObject parcel = at >= 0 ? m_parcels[at].toObject() : QJsonObject{{"number", n}, {"status", "pending"}};
+    // Another order in a package that is already tracked joins it.
+    const QString first = parcel.value("order").toString();
+    const bool joins = !order.isEmpty() && !first.isEmpty() && first != order;
     // Keep a name the user typed over one a shop page suggests later.
     if (!name.trimmed().isEmpty() && (at < 0 || parcel.value("name").toString().isEmpty()))
         parcel.insert("name", name.trimmed());
     if (!source.isEmpty() && (at < 0 || parcel.value("source").toString().isEmpty()))
         parcel.insert("source", source);
-    if (!order.isEmpty())
+    if (!order.isEmpty() && !joins)
         parcel.insert("order", order);
     if (at < 0) {
         parcel.insert("added", QDateTime::currentDateTime().toString(Qt::ISODate));
@@ -114,7 +117,71 @@ bool Store::add(const QString &number, const QString &name, const QString &sourc
     } else {
         m_parcels[at] = parcel;
     }
+    if (joins)
+        addItems(n, {QJsonObject{{"order", order}, {"name", name.trimmed()}}});
     return true;
+}
+
+bool Store::holds(const QJsonObject &parcel, const QString &order) {
+    if (order.isEmpty())
+        return false;
+    if (parcel.value("order").toString() == order)
+        return true;
+    for (const auto &item : parcel.value("items").toArray())
+        if (item.toObject().value("order").toString() == order)
+            return true;
+    return false;
+}
+
+bool Store::addItems(const QString &number, const QJsonArray &items) {
+    int at = indexOf(number);
+    if (at < 0)
+        return false;
+    const QJsonObject parcel = m_parcels[at].toObject();
+    const QString own = parcel.value("order").toString();
+    QJsonArray all = parcel.value("items").toArray();
+    QStringList known;
+    for (const auto &value : all)
+        known << value.toObject().value("order").toString();
+
+    // Adds an order's items, the first one named and pictured as the list
+    // already showed that order.
+    auto take = [&](const QString &order, const QJsonObject &shown) {
+        bool first = true;
+        for (const auto &value : items) {
+            QJsonObject item = value.toObject();
+            if (item.value("order").toString() != order)
+                continue;
+            if (first)
+                for (const QString key : {"name", "image"})
+                    if (!shown.value(key).toString().isEmpty())
+                        item.insert(key, shown.value(key));
+            first = false;
+            all.append(item);
+        }
+        if (first)
+            all.append(QJsonObject{{"order", order}, {"name", shown.value("name").toString()}, {"image", shown.value("image").toString()}});
+        known << order;
+    };
+
+    // The order the parcel is listed under comes first.
+    if (!own.isEmpty() && !known.contains(own))
+        take(own, parcel);
+    for (const auto &value : items) {
+        const QString order = value.toObject().value("order").toString();
+        if (order.isEmpty() || known.contains(order))
+            continue;
+        QJsonObject waiting;
+        for (const auto &other : m_parcels) {
+            const QJsonObject p = other.toObject();
+            if ((p.value("unshipped").toBool() || p.value("untracked").toBool()) && p.value("order").toString() == order)
+                waiting = p;
+        }
+        take(order, waiting);
+    }
+    for (const auto &value : items)
+        dropOrder(value.toObject().value("order").toString());
+    return all.size() < 2 || update(number, {{"items", all}}, false);
 }
 
 bool Store::addOrder(const QString &order, const QString &name, const QString &source) {
@@ -122,7 +189,7 @@ bool Store::addOrder(const QString &order, const QString &name, const QString &s
     if (n.isEmpty())
         return false;
     for (const auto &value : m_parcels)
-        if (value.toObject().value("number").toString() == n || value.toObject().value("order").toString() == order)
+        if (value.toObject().value("number").toString() == n || holds(value.toObject(), order))
             return true;
     QJsonObject parcel{{"number", n}, {"order", order}, {"status", "pending"}, {"unshipped", true},
                        {"added", QDateTime::currentDateTime().toString(Qt::ISODate)}};
@@ -188,6 +255,15 @@ bool Store::remove(const QString &number) {
     if (parcel.contains("order"))
         entry.insert("order", parcel.value("order"));
     m_removed.append(entry);
+    // The other orders in the package go with it.
+    QStringList orders{parcel.value("order").toString()};
+    for (const auto &value : parcel.value("items").toArray()) {
+        const QString order = value.toObject().value("order").toString();
+        if (order.isEmpty() || orders.contains(order))
+            continue;
+        orders << order;
+        m_removed.append(QJsonObject{{"number", parcel.value("number")}, {"order", order}});
+    }
     m_parcels.removeAt(at);
     return true;
 }

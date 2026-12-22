@@ -8,7 +8,7 @@ Rules, always:
 - Run every `{{PARCEL}}` command as its own Bash call, written out with that full path: no variables, no `;`, `&&`, pipes or several commands in one call. Anything else is refused. If a command is refused anyway, say so at the end.
 
 Steps:
-1. Run `{{PARCEL}} list --json` to see what is tracked already. Parcels with "archived": true are done: never update, add again or look them up, even when a shop still lists their order. Then run `{{PARCEL}} removed --json`: the user removed those numbers and orders, so leave them out entirely.
+1. Run `{{PARCEL}} list --json` to see what is tracked already. Parcels with "archived": true are done: never update, add again or look them up, even when a shop still lists their order. Then run `{{PARCEL}} removed --json`: the user removed those numbers and orders, so leave them out entirely. A parcel with "items" is one package holding several orders: every order in its "items" is in the list already, under that parcel.
 2. AliExpress: open https://www.aliexpress.com/p/order/index.html and look at orders from the last 90 days, in every tab that lists them (such as "Processing" and "Processed" / "Shipped"). Don't add an order that is already delivered and isn't in the list.
    - Orders not shipped yet that aren't in the list: add each with `{{PARCEL}} order <ORDER ID> --name "<short item name, 2-5 English words>"`.
    - Shipped orders that aren't in the list, or are in it with "unshipped": true or "untracked": true: open the order's tracking page, read the tracking number and carrier, and add it (step 4). Adding it with the same --order replaces the waiting entry.

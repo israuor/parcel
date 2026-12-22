@@ -269,6 +269,33 @@ QString Mail::imageIn(const QString &html, const QString &shop) {
     return found;
 }
 
+namespace {
+
+// What a "Package" email lists: each item is a link with its order, then its
+// photo, then its title. A title without a link and photo of its own is
+// something else, such as a recommendation.
+QList<Mail::Item> itemsIn(const QString &html) {
+    static const QRegularExpression title(QStringLiteral(">([^<>]{7,}(?:\\.\\.\\.|\\x{2026}))\\s*<"));
+    static const QRegularExpression link(QStringLiteral("o_ids=([0-9]+)(?![0-9]|,|%2C)"), QRegularExpression::CaseInsensitiveOption);
+    QList<Mail::Item> items;
+    qsizetype from = 0;
+    for (auto it = title.globalMatch(html); it.hasNext();) {
+        const auto match = it.next();
+        const QString part = html.mid(from, match.capturedEnd() - from);
+        from = match.capturedEnd() - 1;
+        Mail::Item item;
+        for (auto links = link.globalMatch(part); links.hasNext();)
+            item.order = links.next().captured(1);
+        item.image = Mail::imageIn(part, "aliexpress");
+        item.name = Mail::shortName(QTextDocumentFragment::fromHtml(match.captured(1)).toPlainText());
+        if (!item.order.isEmpty() && !item.image.isEmpty())
+            items << item;
+    }
+    return items;
+}
+
+} // namespace
+
 Mail::Notice Mail::read(const QString &subject, const QString &html, const QDateTime &when, const QString &from) {
     Notice notice;
     notice.when = when;
@@ -292,6 +319,7 @@ Mail::Notice Mail::read(const QString &subject, const QString &html, const QDate
         notice.kind = Notice::Package;
         notice.number = match.captured(1);
         notice.orders = ordersIn(html);
+        notice.items = itemsIn(html);
         const QString rest = match.captured(2).toLower();
         notice.status = rest.contains("delivered") ? "delivered"
                         : rest.contains("pickup") || rest.contains("pick up") ? "pickup"
@@ -321,7 +349,7 @@ namespace {
 int indexOfOrder(const QJsonArray &parcels, const QString &order, bool waitingOnly) {
     for (int i = 0; i < parcels.size(); ++i) {
         const QJsonObject p = parcels[i].toObject();
-        if ((p.value("order").toString() == order || p.value("number").toString() == order)
+        if ((Store::holds(p, order) || p.value("number").toString() == order)
             && (!waitingOnly || p.value("unshipped").toBool() || p.value("untracked").toBool()))
             return i;
     }
@@ -453,11 +481,23 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
                 store.add(n.number, n.name, n.shop.isEmpty() ? QStringLiteral("aliexpress") : n.shop, order);
                 at = store.indexOf(n.number);
             } else {
-                store.add(n.number, n.name, {}, n.orders.value(0));
+                // Listed under the order it has; the others join below.
+                const bool ordered = !store.parcels()[at].toObject().value("order").toString().isEmpty();
+                store.add(n.number, n.name, {}, ordered ? QString() : n.orders.value(0));
             }
-            // The other orders in the same package wait no more.
+            // The other orders in the same package wait no more: they are
+            // listed as what is in it.
+            QJsonArray items;
+            QStringList listed;
+            for (const Item &item : n.items) {
+                items.append(QJsonObject{{"order", item.order}, {"name", item.name}, {"image", item.image}});
+                listed << item.order;
+            }
             for (const QString &o : n.orders)
-                store.dropOrder(o);
+                if (!listed.contains(o))
+                    items.append(QJsonObject{{"order", o}});
+            store.addItems(n.number, items);
+            at = store.indexOf(n.number);
             const QJsonObject parcel = store.parcels()[at].toObject();
             // What only the email knows: the carrier, the date, the shop's
             // tracking page.

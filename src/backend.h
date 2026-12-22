@@ -107,6 +107,8 @@ private:
     void stampChecked();
     // Item pictures, kept in images/ beside the data: each is downloaded
     // once, from the shops' own image servers only.
+// Points a parcel or an item at its downloaded picture, or fetches it.
+    void addPicture(QVariantMap &entry);
     QString imageFile(const QString &url) const;
     void fetchImage(const QString &url);
     void pruneImages();

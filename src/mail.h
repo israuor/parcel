@@ -23,6 +23,13 @@ class Store;
 //   iHerb's tracking page, which Parcel then reads for the tracking.
 namespace Mail {
 
+// One item in a package, with the order it belongs to.
+struct Item {
+    QString order;
+    QString name;
+    QString image;
+};
+
 struct Notice {
     enum Kind { None, Ordered, Shipped, Package, Cancelled };
     Kind kind = None;
@@ -36,6 +43,7 @@ struct Notice {
     QString link;        // the shop's tracking page for it (Amazon, iHerb)
     QString carrier;     // who delivers it, when the email says (iHerb)
     QString image;       // the first item's picture, on the shop's image server
+    QList<Item> items;   // what is in a package, when the email lists it (AliExpress)
     QDateTime when;
 };
 

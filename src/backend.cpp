@@ -116,14 +116,16 @@ void Backend::reload() {
     QList<QVariantMap> list;
     for (const auto &value : store.parcels()) {
         QVariantMap map = value.toObject().toVariantMap();
-        const QString image = map.value("image").toString();
-        if (!image.isEmpty()) {
-            const QString file = imageFile(image);
-            if (QFile::exists(file))
-                map.insert("imageFile", QUrl::fromLocalFile(file).toString());
-            else
-                fetchImage(image);
+        addPicture(map);
+        // Several orders in one package: each item has its own.
+        QVariantList items = map.value("items").toList();
+        for (QVariant &value : items) {
+            QVariantMap item = value.toMap();
+            addPicture(item);
+            value = item;
         }
+        if (!items.isEmpty())
+            map.insert("items", items);
         list << map;
     }
     std::stable_sort(list.begin(), list.end(), [](const QVariantMap &a, const QVariantMap &b) {
@@ -142,6 +144,17 @@ void Backend::reload() {
     m_archived = archived;
     m_lastRefresh = store.lastRefresh();
     emit parcelsChanged();
+}
+
+void Backend::addPicture(QVariantMap &entry) {
+    const QString image = entry.value("image").toString();
+    if (image.isEmpty())
+        return;
+    const QString file = imageFile(image);
+    if (QFile::exists(file))
+        entry.insert("imageFile", QUrl::fromLocalFile(file).toString());
+    else
+        fetchImage(image);
 }
 
 QString Backend::imageFile(const QString &url) const {
@@ -188,9 +201,15 @@ void Backend::pruneImages() {
     if (!store.load())
         return;
     QSet<QString> used;
-    for (const auto &value : store.parcels())
-        if (const QString image = value.toObject().value("image").toString(); !image.isEmpty())
+    auto keep = [&](const QJsonObject &entry) {
+        if (const QString image = entry.value("image").toString(); !image.isEmpty())
             used << QFileInfo(imageFile(image)).fileName();
+    };
+    for (const auto &value : store.parcels()) {
+        keep(value.toObject());
+        for (const auto &item : value.toObject().value("items").toArray())
+            keep(item.toObject());
+    }
     QDir folder(QFileInfo(m_dataPath).absolutePath() + "/images");
     for (const QString &name : folder.entryList({"*.img"}, QDir::Files))
         if (!used.contains(name))
@@ -265,9 +284,10 @@ QSet<QString> Backend::seenMail() const {
         return seen;
     const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
     // Emails read by an older Parcel are read once more, for what it now
-    // takes from them (item pictures, AliExpress "order shipped"); applying
+    // takes from them (item pictures, AliExpress "order shipped", all the orders in a
+    // package); applying
     // an email twice changes nothing else.
-    if (state.value("version").toInt() < 3)
+    if (state.value("version").toInt() < 4)
         return seen;
     for (const auto &id : state.value("seen").toArray())
         seen << id.toString();
@@ -307,7 +327,7 @@ void Backend::mailChecked(const QSet<QString> &listed, const QList<Mail::Notice>
             ids.append(id);
         QSaveFile file(mailStatePath());
         if (file.open(QIODevice::WriteOnly)) {
-            file.write(QJsonDocument(QJsonObject{{"version", 3}, {"seen", ids}}).toJson(QJsonDocument::Compact));
+            file.write(QJsonDocument(QJsonObject{{"version", 4}, {"seen", ids}}).toJson(QJsonDocument::Compact));
             file.commit();
         }
     }

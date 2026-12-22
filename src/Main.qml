@@ -79,6 +79,12 @@ ApplicationWindow {
     function isOrder(parcel) {
         return !!(parcel && (parcel.unshipped || parcel.untracked))
     }
+    // A package with several orders says so: its first item, and how many more.
+    function title(parcel) {
+        const name = parcel.name || parcel.number
+        const items = parcel.items || []
+        return items.length > 1 ? qsTr("%1 + %2 more").arg(name).arg(items.length - 1) : name
+    }
     function addTrackingNumber() {
         if (isOrder(selected) && !showArchive)
             addDialog.openFor(selected)
@@ -366,7 +372,7 @@ ApplicationWindow {
                                 spacing: 2
                                 Label {
                                     Layout.fillWidth: true
-                                    text: row.modelData.name || row.modelData.number
+                                    text: win.title(row.modelData)
                                     font.bold: true
                                     elide: Text.ElideRight
                                 }
@@ -448,7 +454,7 @@ ApplicationWindow {
                                 Label {
                                     objectName: "detailName"
                                     Layout.fillWidth: true
-                                    text: win.selected ? (win.selected.name || win.selected.number) : ""
+                                    text: win.selected ? win.title(win.selected) : ""
                                     font.pixelSize: 26
                                     font.bold: true
                                     elide: Text.ElideRight
@@ -497,6 +503,60 @@ ApplicationWindow {
                             text: win.selected && win.selected.updated ? qsTr("Updated %1").arg(win.when(win.selected.updated)) : ""
                             color: win.muted
                             font.pixelSize: 12
+                        }
+
+                        // What is in the package, when it holds several orders.
+                        GridView {
+                            id: items
+                            objectName: "items"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            // Three rows at most, so the journey keeps its
+                            // room; more of them scroll.
+                            Layout.preferredHeight: Math.min(3, Math.ceil(count / columns)) * cellHeight
+                            readonly property int columns: width >= 480 ? 2 : 1
+                            visible: count > 1
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            cellWidth: Math.floor(width / columns)
+                            cellHeight: 48
+                            model: win.selected && win.selected.items ? win.selected.items : []
+                            ScrollBar.vertical: ScrollBar {}
+                            delegate: Item {
+                                id: itemCell
+                                required property var modelData
+                                width: GridView.view.cellWidth
+                                height: GridView.view.cellHeight
+                                Rectangle {
+                                    id: itemPicture
+                                    width: 40
+                                    height: 40
+                                    radius: Math.min(4, theme.radius)
+                                    color: itemCell.modelData.imageFile ? "white" : Qt.rgba(win.muted.r, win.muted.g, win.muted.b, 0.12)
+                                    clip: true
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        source: itemCell.modelData.imageFile || ""
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+                                        smooth: true
+                                        sourceSize.width: 80
+                                        sourceSize.height: 80
+                                    }
+                                }
+                                Label {
+                                    anchors.left: itemPicture.right
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: itemCell.modelData.name || itemCell.modelData.order || ""
+                                    elide: Text.ElideRight
+                                }
+                            }
                         }
 
                         // The journey, newest first.

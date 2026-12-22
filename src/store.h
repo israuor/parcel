@@ -41,7 +41,14 @@ public:
     // Drops an order still waiting to ship (it shipped in another order's
     // package, or was cancelled), without remembering it as removed.
     bool dropOrder(const QString &order);
-    // Removes a parcel and remembers its number and order, so a refresh
+    // One package can hold several orders. Records what is in it as the
+    // parcel's "items", each {order, name, image}; an order that was waiting
+    // brings the name and picture it had, and waits no more. Orders already
+    // recorded stay as they are, and a lone item isn't worth a list.
+    bool addItems(const QString &number, const QJsonArray &items);
+    // Whether a parcel is this order, or holds it among its items.
+    static bool holds(const QJsonObject &parcel, const QString &order);
+    // Removes a parcel and remembers its number and orders, so a refresh
     // doesn't bring it back from the shop's order list.
     bool remove(const QString &number);
     QJsonArray removed() const { return m_removed; }
