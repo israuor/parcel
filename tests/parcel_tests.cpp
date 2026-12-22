@@ -343,6 +343,54 @@ private slots:
         QCOMPARE(Mail::read("amazon.com: Sign-in", {}, when, "account-update@amazon.com").kind, Mail::Notice::None);
     }
 
+    void aliexpressShippedOrdersWaitForTheirNumber() {
+        QTemporaryDir dir;
+        Store store(dir.filePath("parcels.json"));
+        const QDateTime now = QDateTime::currentDateTime();
+        auto notice = [&](Mail::Notice::Kind kind, const QString &number, int minutes) {
+            Mail::Notice n;
+            n.kind = kind;
+            n.shop = "aliexpress";
+            n.orders = {"8100000000000011"};
+            n.number = number;
+            n.name = "Car emblem";
+            n.when = now.addSecs(minutes * 60);
+            return n;
+        };
+        Mail::apply(store, {notice(Mail::Notice::Ordered, {}, -60), notice(Mail::Notice::Shipped, {}, -30)}, now);
+        QCOMPARE(store.parcels().size(), 1);
+        QJsonObject parcel = store.parcels()[0].toObject();
+        QCOMPARE(parcel.value("number").toString(), QString("8100000000000011"));
+        QVERIFY(!parcel.contains("unshipped"));
+        QVERIFY(parcel.value("untracked").toBool());
+        QCOMPARE(parcel.value("status").toString(), QString("transit"));
+        QCOMPARE(parcel.value("summary").toString(), QString("Shipped"));
+
+        // Read again (an older Parcel's emails are), it stays as it is.
+        Mail::apply(store, {notice(Mail::Notice::Ordered, {}, -60), notice(Mail::Notice::Shipped, {}, -30)}, now);
+        QCOMPARE(store.parcels().size(), 1);
+        QVERIFY(store.parcels()[0].toObject().value("untracked").toBool());
+
+        // The "Package" email's number takes the order's place.
+        Mail::Notice package = notice(Mail::Notice::Package, "LP00000000001", -10);
+        package.status = "transit";
+        Mail::apply(store, {package}, now);
+        QCOMPARE(store.parcels().size(), 1);
+        parcel = store.parcels()[0].toObject();
+        QCOMPARE(parcel.value("number").toString(), QString("LP00000000001"));
+        QCOMPARE(parcel.value("order").toString(), QString("8100000000000011"));
+        QVERIFY(!parcel.contains("untracked"));
+        QVERIFY(!parcel.contains("summary"));
+
+        // A shipped order AliExpress then cancels goes, like a waiting one.
+        Store other(dir.filePath("other.json"));
+        Mail::apply(other, {notice(Mail::Notice::Shipped, {}, -30)}, now);
+        QCOMPARE(other.parcels().size(), 1);
+        QVERIFY(other.parcels()[0].toObject().value("untracked").toBool());
+        Mail::apply(other, {notice(Mail::Notice::Cancelled, {}, -5)}, now);
+        QCOMPARE(other.parcels().size(), 0);
+    }
+
     void mailFindsTheItemsPicture() {
         // Made-up addresses in each shop's shape: banners and icons first,
         // then the ordered item, then "you may also like" items.

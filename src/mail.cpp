@@ -322,7 +322,7 @@ int indexOfOrder(const QJsonArray &parcels, const QString &order, bool waitingOn
     for (int i = 0; i < parcels.size(); ++i) {
         const QJsonObject p = parcels[i].toObject();
         if ((p.value("order").toString() == order || p.value("number").toString() == order)
-            && (!waitingOnly || p.value("unshipped").toBool()))
+            && (!waitingOnly || p.value("unshipped").toBool() || p.value("untracked").toBool()))
             return i;
     }
     return -1;
@@ -404,17 +404,26 @@ int Mail::apply(Store &store, QList<Notice> notices, const QDateTime &now, int d
         case Notice::Ordered:
         case Notice::Shipped: {
             const QString order = n.orders.value(0);
-            const int at = indexOfOrder(store.parcels(), order, false);
-            if (at >= 0) {
-                const QJsonObject parcel = store.parcels()[at].toObject();
-                store.add(parcel.value("number").toString(), n.name, {}, {});
-                if (!n.eta.isEmpty() && parcel.value("unshipped").toBool())
-                    store.update(parcel.value("number").toString(), {{"eta", n.eta}}, false);
-            } else if (recent && !done.contains(order) && !store.wasRemoved(order, order)) {
+            int at = indexOfOrder(store.parcels(), order, false);
+            if (at < 0) {
+                if (!recent || done.contains(order) || store.wasRemoved(order, order))
+                    break;
                 store.addOrder(order, n.name, n.shop.isEmpty() ? QStringLiteral("aliexpress") : n.shop);
-                if (!n.eta.isEmpty())
-                    store.update(order, {{"eta", n.eta}}, false);
+                at = indexOfOrder(store.parcels(), order, false);
             }
+            const QJsonObject parcel = store.parcels()[at].toObject();
+            const QString number = parcel.value("number").toString();
+            store.add(number, n.name, {}, {});
+            if (!parcel.value("unshipped").toBool())
+                break;
+            if (!n.eta.isEmpty())
+                store.update(number, {{"eta", n.eta}}, false);
+            // Shipped, but its tracking number comes in a later "Package"
+            // email: it waits as a shipped order without a number, which
+            // that email (or T) replaces.
+            if (n.kind == Notice::Shipped && !parcel.value("archived").toBool())
+                store.update(number, {{"unshipped", QJsonValue::Null}, {"untracked", true},
+                                      {"status", "transit"}, {"summary", "Shipped"}});
             break;
         }
         case Notice::Cancelled:

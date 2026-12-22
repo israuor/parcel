@@ -137,7 +137,8 @@ bool Store::addOrder(const QString &order, const QString &name, const QString &s
 bool Store::dropOrder(const QString &order) {
     for (int i = 0; i < m_parcels.size(); ++i) {
         const QJsonObject parcel = m_parcels[i].toObject();
-        if (parcel.value("unshipped").toBool() && parcel.value("order").toString() == order) {
+        if ((parcel.value("unshipped").toBool() || parcel.value("untracked").toBool())
+            && parcel.value("order").toString() == order) {
             m_parcels.removeAt(i);
             return true;
         }

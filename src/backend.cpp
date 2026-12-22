@@ -264,9 +264,10 @@ QSet<QString> Backend::seenMail() const {
     if (!file.open(QIODevice::ReadOnly))
         return seen;
     const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
-    // Emails read before Parcel kept item pictures are read once more, for
-    // theirs; applying an email twice changes nothing else.
-    if (state.value("version").toInt() < 2)
+    // Emails read by an older Parcel are read once more, for what it now
+    // takes from them (item pictures, AliExpress "order shipped"); applying
+    // an email twice changes nothing else.
+    if (state.value("version").toInt() < 3)
         return seen;
     for (const auto &id : state.value("seen").toArray())
         seen << id.toString();
@@ -306,7 +307,7 @@ void Backend::mailChecked(const QSet<QString> &listed, const QList<Mail::Notice>
             ids.append(id);
         QSaveFile file(mailStatePath());
         if (file.open(QIODevice::WriteOnly)) {
-            file.write(QJsonDocument(QJsonObject{{"version", 2}, {"seen", ids}}).toJson(QJsonDocument::Compact));
+            file.write(QJsonDocument(QJsonObject{{"version", 3}, {"seen", ids}}).toJson(QJsonDocument::Compact));
             file.commit();
         }
     }
@@ -554,12 +555,12 @@ void Backend::openParcel(const QVariantMap &parcel) const {
     const QString link = parcel.value("link").toString();
     if (link.startsWith("https://"))
         QDesktopServices::openUrl(QUrl(link));
-    else if (parcel.value("source") == "iherb" && parcel.value("unshipped").toBool())
+    else if (parcel.value("source") == "iherb" && (parcel.value("unshipped").toBool() || parcel.value("untracked").toBool()))
         QDesktopServices::openUrl(QUrl("https://secure.iherb.com/myaccount/orders"));
     else if (parcel.value("source") == "amazon" && (parcel.value("untracked").toBool() || parcel.value("unshipped").toBool()))
         QDesktopServices::openUrl(QUrl("https://www.amazon.com/gp/your-account/order-details?orderID="
                                        + QUrl::toPercentEncoding(parcel.value("order").toString())));
-    else if (parcel.value("unshipped").toBool())
+    else if (parcel.value("unshipped").toBool() || parcel.value("untracked").toBool())
         openOrder(parcel.value("order").toString());
     else
         openTracking(parcel.value("number").toString());

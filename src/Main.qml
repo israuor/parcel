@@ -564,7 +564,8 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 visible: events.count === 0
                                 text: win.showArchive ? qsTr("No tracking events.")
-                                      : win.selected && win.selected.untracked ? qsTr("No tracking number yet. When the carrier sends one, press T to add it.")
+                                      : win.selected && win.selected.untracked && win.selected.source === "amazon" ? qsTr("No tracking number yet. When the carrier sends one, press T to add it.")
+                                      : win.selected && win.selected.untracked ? qsTr("Shipped, but no tracking number yet. It comes in a later email from the shop, or press T to add it.")
                                       : qsTr("No tracking events yet. Press U to update, or R to have Claude look.")
                                 color: win.muted
                             }
