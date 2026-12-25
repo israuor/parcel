@@ -1,8 +1,10 @@
 #include "cainiao.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QTimeZone>
 #include <QUrlQuery>
 
 namespace {
@@ -33,6 +35,25 @@ QString eventText(const QJsonObject &event, QString *place) {
         splitPlace(&unused, place);
     }
     return text.simplified();
+}
+
+// timeStr is the clock where the event happened, in the zone beside it
+// ("GMT+8", "GMT+0800"): shown in this computer's time instead. "time" looks
+// like the exact moment, but Cainiao works it out as if every clock were
+// China's, so it only holds for events without a zone (its own notes).
+QString eventTime(const QJsonObject &event) {
+    const QString clock = event.value("timeStr").toString();
+    static const QRegularExpression zone(QStringLiteral("^(?:GMT|UTC)([+-])(\\d{1,2})(?::?(\\d{2}))?$"));
+    const auto match = zone.match(event.value("timeZone").toString().trimmed());
+    QDateTime moment;
+    if (match.hasMatch()) {
+        const int seconds = match.captured(2).toInt() * 3600 + match.captured(3).toInt() * 60;
+        moment = QDateTime::fromString(clock, "yyyy-MM-dd HH:mm:ss");
+        moment = QDateTime(moment.date(), moment.time(), QTimeZone::fromSecondsAheadOfUtc(match.captured(1) == "-" ? -seconds : seconds));
+    } else if (event.value("time").toInteger() > 0) {
+        moment = QDateTime::fromMSecsSinceEpoch(event.value("time").toInteger());
+    }
+    return moment.isValid() ? moment.toLocalTime().toString("yyyy-MM-dd HH:mm") : clock.left(16);
 }
 
 QString statusOf(const QString &status, const QJsonObject &latest, const QString &latestText) {
@@ -95,7 +116,7 @@ Cainiao::Result Cainiao::parse(const QByteArray &body) {
         const QString text = eventText(event, &place);
         if (text.isEmpty())
             continue;
-        QJsonObject out{{"time", event.value("timeStr").toString().left(16)}, {"text", text}};
+        QJsonObject out{{"time", eventTime(event)}, {"text", text}};
         if (!place.isEmpty())
             out.insert("place", place);
         events.append(out);

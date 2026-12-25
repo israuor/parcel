@@ -14,6 +14,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <ctime>
+
 #include "backend.h"
 #include "cainiao.h"
 #include "cli.h"
@@ -880,6 +882,35 @@ private slots:
         QVERIFY(!Cainiao::parse("<html>captcha</html>").valid);
         QVERIFY(!Cainiao::parse(R"({"success":false})").valid);
         QVERIFY(Cainiao::url("LP 1").toString().startsWith("https://global.cainiao.com/global/detail.json?mailNos=LP"));
+    }
+
+    // Cainiao's clock is the place's own: events in China were shown hours
+    // ahead of the reader's time.
+    void cainiaoTimesAreLocal() {
+        const bool had = qEnvironmentVariableIsSet("TZ");
+        const QByteArray before = qgetenv("TZ");
+        const auto restore = qScopeGuard([&] {
+            if (had)
+                qputenv("TZ", before);
+            else
+                qunsetenv("TZ");
+            tzset();
+        });
+        qputenv("TZ", "Asia/Jerusalem");
+        tzset();
+        const QJsonArray events = Cainiao::parse(
+            R"({"success":true,"module":[{"status":"DELIVERING","detailList":[
+              {"time":1766286000000,"timeStr":"2025-12-21 11:00:00","timeZone":"GMT+2","standerdDesc":"Arrived at customs"},
+              {"time":1766260800000,"timeStr":"2025-12-21 04:00:00","timeZone":"GMT+8","standerdDesc":"Departed from warehouse"},
+              {"time":1766257200000,"timeStr":"2025-12-21 03:00:00","timeZone":"GMT+0800","standerdDesc":"Package ready"},
+              {"time":1766253600000,"timeStr":"2025-12-21 02:00:00","timeZone":"","standerdDesc":"Carrier note"},
+              {"timeStr":"2025-12-20 09:30:00","standerdDesc":"Accepted by carrier"}]}]})").fields.value("events").toArray();
+        QStringList times;
+        for (const auto &event : events)
+            times.append(event.toObject().value("time").toString());
+        // The first one's "time" is wrong, as Cainiao sends it: its zone counts.
+        // The last has neither, so Cainiao's own clock is all there is.
+        QCOMPARE(times, QStringList({"2025-12-21 11:00", "2025-12-20 22:00", "2025-12-20 21:00", "2025-12-20 20:00", "2025-12-20 09:30"}));
     }
 
     void updateFetchesTrackingFromCainiao() {
