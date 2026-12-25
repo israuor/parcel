@@ -347,22 +347,52 @@ void Backend::stampChecked() {
     });
 }
 
+// Asking on while Cainiao wants a CAPTCHA only keeps it wanting one.
+static constexpr int cainiaoPauseHours = 6;
+
+QDateTime Backend::cainiaoPause() const {
+    Store store(m_dataPath);
+    if (!store.load())
+        return {};
+    const QDateTime until = QDateTime::fromString(store.cainiaoPause(), Qt::ISODate);
+    const QDateTime now = QDateTime::currentDateTime();
+    // Further off than a pause lasts: the clock was wrong when it was set.
+    return until > now && until <= now.addSecs(cainiaoPauseHours * 3600) ? until : QDateTime();
+}
+
+void Backend::setBlocked(const QDateTime &until) {
+    m_trackingFailed = true;
+    setError(tr("Cainiao wants a CAPTCHA solved, so Parcel can't get tracking from it for now. It will wait and try again after %1.").arg(until.toString("HH:mm")));
+}
+
 bool Backend::fetchTracking() {
     // Each number, and iHerb's tracking page for an iHerb parcel: iHerb
     // knows its carriers, Cainiao the rest.
     QList<QPair<QString, QUrl>> numbers;
+    const QDateTime pause = cainiaoPause();
+    bool waiting = false;
     for (const auto &value : m_parcels) {
         const QVariantMap parcel = value.toMap();
         // An order without a tracking number has nothing to ask about.
         if (parcel.value("status").toString() != "delivered" && !parcel.value("unshipped").toBool()
             && !parcel.value("untracked").toBool()) {
             const QString link = parcel.value("link").toString();
-            numbers << qMakePair(parcel.value("number").toString(),
-                                 link.contains("iherb.com/tr/carrierTracking") ? QUrl(link) : QUrl());
+            const bool iherb = link.contains("iherb.com/tr/carrierTracking");
+            if (!iherb && pause.isValid())
+                waiting = true;
+            else
+                numbers << qMakePair(parcel.value("number").toString(), iherb ? QUrl(link) : QUrl());
         }
     }
-    if (numbers.isEmpty())
-        return false;
+    if (numbers.isEmpty()) {
+        if (!waiting)
+            return false;
+        setBlocked(pause);
+        if (!refreshing())
+            setProgress({});
+        emit updatingChanged();
+        return true;
+    }
 
     m_asked = numbers.size();
     m_failed = 0;
@@ -384,8 +414,16 @@ bool Backend::fetchTracking() {
 
 void Backend::tracked(const QString &number, QNetworkReply *reply, bool iherb) {
     reply->deleteLater();
-    const QByteArray body = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
-    const Cainiao::Result result = body.isEmpty() ? Cainiao::Result{} : iherb ? IHerb::parse(body) : Cainiao::parse(body);
+    const QByteArray body = reply->readAll();
+    Cainiao::Result result = body.isEmpty() ? Cainiao::Result{} : iherb ? IHerb::parse(body) : Cainiao::parse(body);
+    if (reply->error() != QNetworkReply::NoError)
+        result.valid = false;
+    if (result.blocked) {
+        change([](Store &store) {
+            store.setCainiaoPause(QDateTime::currentDateTime().addSecs(cainiaoPauseHours * 3600).toString(Qt::ISODate));
+            return true;
+        });
+    }
     if (!result.valid) {
         ++m_failed;
     } else if (result.found) {
@@ -416,7 +454,12 @@ void Backend::tracked(const QString &number, QNetworkReply *reply, bool iherb) {
 
     if (--m_pending > 0)
         return;
-    if (m_failed == m_asked) {
+    if (const QDateTime pause = cainiaoPause(); pause.isValid()) {
+        // iHerb's parcels may still have been read.
+        if (m_failed < m_asked)
+            stampChecked();
+        setBlocked(pause);
+    } else if (m_failed == m_asked) {
         m_trackingFailed = true;
         setError(tr("Couldn't get tracking from Cainiao. Check the internet connection, or press R to have Claude look instead."));
     } else {

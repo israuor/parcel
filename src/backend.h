@@ -134,6 +134,9 @@ private:
     int m_failed = 0;
     int m_asked = 0;
     bool m_trackingFailed = false;
+    // When Cainiao may be asked again, or nothing when it may be now.
+    QDateTime cainiaoPause() const;
+    void setBlocked(const QDateTime &until);
     GoogleAuth m_google;
     Gmail m_gmail;
     bool m_checkingMail = false;

@@ -14,6 +14,7 @@
   "Archive": "Arkiv",
   "Archive (%1)": "Arkiv (%1)",
   "Archive or restore the parcel": "Arkivér eller gendan pakken",
+  "Cainiao wants a CAPTCHA solved, so Parcel can't get tracking from it for now. It will wait and try again after %1.": "Cainiao kræver en CAPTCHA, så Parcel kan ikke hente tracking derfra lige nu. Parcel venter og prøver igen efter kl. %1.",
   "Connect Gmail": "Forbind Gmail",
   "Connect Gmail, to read the shops' order emails": "Forbind Gmail for at læse butikkernes ordre-e-mails",
   "Copy number": "Kopiér nummer",

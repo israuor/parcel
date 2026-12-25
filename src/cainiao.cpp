@@ -89,8 +89,13 @@ Cainiao::Result Cainiao::parse(const QByteArray &body) {
     Result result;
     const QJsonObject root = QJsonDocument::fromJson(body).object();
     const QJsonArray modules = root.value("module").toArray();
-    if (!root.value("success").toBool() || modules.isEmpty() || !modules.first().isObject())
+    if (!root.value("success").toBool() || modules.isEmpty() || !modules.first().isObject()) {
+        // Asked too often, Alibaba's sites send their "punish" page, a
+        // CAPTCHA, with status 200.
+        const QByteArray text = body.toLower();
+        result.blocked = text.contains("captcha") || text.contains("punish");
         return result;
+    }
     result.valid = true;
 
     const QJsonObject module = modules.first().toObject();

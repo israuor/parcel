@@ -18,6 +18,7 @@ QUrl url(const QString &number, const QString &base = {});
 struct Result {
     bool valid = false;  // the answer had the shape we know
     bool found = false;  // Cainiao has events for the number
+    bool blocked = false; // a CAPTCHA page came instead of an answer
     QJsonObject fields;  // status, summary, events, carrier: for Store::update
     // A newer number the package now travels under ("Latest Tracking
     // Number"), when Cainiao names one other than the number asked about.

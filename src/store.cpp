@@ -30,6 +30,7 @@ QString Store::normalized(const QString &number) {
 bool Store::load(QString *error) {
     m_parcels = {};
     m_lastRefresh.clear();
+    m_cainiaoPause.clear();
     m_removed = {};
     QFile file(m_path);
     if (!file.exists())
@@ -48,6 +49,7 @@ bool Store::load(QString *error) {
     }
     m_parcels = doc.object().value("parcels").toArray();
     m_lastRefresh = doc.object().value("lastRefresh").toString();
+    m_cainiaoPause = doc.object().value("cainiaoPausedUntil").toString();
     m_removed = doc.object().value("removed").toArray();
     return true;
 }
@@ -59,6 +61,8 @@ bool Store::save(QString *error) const {
     QJsonObject root{{"parcels", m_parcels}};
     if (!m_lastRefresh.isEmpty())
         root.insert("lastRefresh", m_lastRefresh);
+    if (!m_cainiaoPause.isEmpty())
+        root.insert("cainiaoPausedUntil", m_cainiaoPause);
     if (!m_removed.isEmpty())
         root.insert("removed", m_removed);
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(root).toJson()) < 0 || !file.commit()) {

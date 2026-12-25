@@ -24,6 +24,10 @@ public:
     QJsonArray parcels() const { return m_parcels; }
     QString lastRefresh() const { return m_lastRefresh; }
     void setLastRefresh(const QString &when) { m_lastRefresh = when; }
+    // Until when Cainiao is left alone, after it asked for a CAPTCHA. Kept
+    // in the file, so closing and opening the window doesn't ask sooner.
+    QString cainiaoPause() const { return m_cainiaoPause; }
+    void setCainiaoPause(const QString &until) { m_cainiaoPause = until; }
 
     // Finds a parcel by its number, or by a number it had before.
     int indexOf(const QString &number) const;
@@ -73,5 +77,6 @@ private:
     QString m_path;
     QJsonArray m_parcels;
     QString m_lastRefresh;
+    QString m_cainiaoPause;
     QJsonArray m_removed;
 };

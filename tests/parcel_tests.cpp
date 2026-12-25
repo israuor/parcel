@@ -913,6 +913,69 @@ private slots:
         QCOMPARE(times, QStringList({"2025-12-21 11:00", "2025-12-20 22:00", "2025-12-20 21:00", "2025-12-20 20:00", "2025-12-20 09:30"}));
     }
 
+    // Asked too often, Cainiao sends a CAPTCHA page: the window says so, and
+    // Cainiao is left alone for some hours, also after a restart.
+    void cainiaoCaptchaPausesTracking() {
+        const QByteArray page = "<!DOCTYPE html><html><body><punish-component /><script>"
+                                "window._config_ = {\"renderTo\": \"#nocaptcha\"}</script></body></html>";
+        QVERIFY(Cainiao::parse(page).blocked);
+        QVERIFY(!Cainiao::parse(page).valid);
+        QVERIFY(!Cainiao::parse("<html>Bad gateway</html>").blocked);
+        QVERIFY(!Cainiao::parse(cainiaoPickup).blocked);
+
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("cainiao"));
+        QVERIFY(write(dir.filePath("cainiao/LP1.json"), page));
+        const QString path = dir.filePath("parcels.json");
+        const QString base = QUrl::fromLocalFile(dir.filePath("cainiao")).toString();
+        const auto pausedUntil = [&] {
+            Store store(path);
+            return store.load() ? QDateTime::fromString(store.cainiaoPause(), Qt::ISODate) : QDateTime();
+        };
+        const auto pause = [&](const QDateTime &until) {
+            Store store(path);
+            store.load();
+            store.setCainiaoPause(until.toString(Qt::ISODate));
+            return store.save();
+        };
+        const QDateTime now = QDateTime::currentDateTime();
+        {
+            Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"), base);
+            QVERIFY(backend.add("LP1", "Lamp"));
+            backend.updateTracking();
+            QTRY_VERIFY(!backend.updating());
+            QVERIFY(backend.error().contains("CAPTCHA"));
+            QVERIFY(backend.lastRefresh().isEmpty());
+            QVERIFY(pausedUntil() > now.addSecs(5 * 3600));
+            QVERIFY(pausedUntil() < now.addSecs(7 * 3600));
+        }
+
+        // Cainiao would answer again, but isn't asked during the pause.
+        QVERIFY(write(dir.filePath("cainiao/LP1.json"), cainiaoPickup));
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"), base);
+        const QDateTime until = pausedUntil();
+        backend.updateTracking();
+        QVERIFY(!backend.updating());
+        QVERIFY(backend.error().contains(until.toString("HH:mm")));
+        QCOMPARE(pausedUntil(), until);
+        QVERIFY(backend.lastRefresh().isEmpty());
+        QVERIFY(backend.parcels().first().toMap().value("status").toString() != "pickup");
+
+        // Once it is over, tracking comes back and the message goes.
+        QVERIFY(pause(now.addSecs(-60)));
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        QCOMPARE(backend.parcels().first().toMap().value("status").toString(), QString("pickup"));
+        QVERIFY(backend.error().isEmpty());
+
+        // A pause set by a wrong clock doesn't last for days.
+        QVERIFY(pause(now.addDays(30)));
+        backend.updateTracking();
+        QVERIFY(backend.updating());
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY(backend.error().isEmpty());
+    }
+
     void updateFetchesTrackingFromCainiao() {
         QTemporaryDir dir;
         QVERIFY(QDir(dir.path()).mkpath("cainiao"));
