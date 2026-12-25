@@ -2,6 +2,7 @@
   "%1 + %2 more": "%1 + %2 mere",
   "%1 isn't a Google OAuth client file.": "%1 er ikke en Google OAuth-klientfil.",
   "%1 will no longer be tracked, and a refresh won't add it again. To track it again, add its number with A.": "%1 bliver ikke længere fulgt, og en opdatering tilføjer den ikke igen. Tilføj nummeret med A for at følge den igen.",
+  "%1, earlier %2": "%1, tidligere %2",
   "Add": "Tilføj",
   "Add a parcel": "Tilføj en pakke",
   "Add a tracking number": "Tilføj et trackingnummer",

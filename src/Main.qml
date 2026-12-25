@@ -461,7 +461,10 @@ ApplicationWindow {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: !win.selected ? "" : !win.isOrder(win.selected) ? win.selected.number
+                                    text: !win.selected ? "" : !win.isOrder(win.selected)
+                                  ? (win.selected.formerNumbers && win.selected.formerNumbers.length
+                                     ? qsTr("%1, earlier %2").arg(win.selected.number).arg(win.selected.formerNumbers.join(", "))
+                                     : win.selected.number)
                                           : win.selected.source === "amazon" ? qsTr("Amazon order %1").arg(win.selected.order)
                                           : win.selected.source === "iherb" ? qsTr("iHerb order %1").arg(win.selected.order)
                                           : qsTr("AliExpress order %1").arg(win.selected.order)

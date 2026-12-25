@@ -25,7 +25,14 @@ public:
     QString lastRefresh() const { return m_lastRefresh; }
     void setLastRefresh(const QString &when) { m_lastRefresh = when; }
 
+    // Finds a parcel by its number, or by a number it had before.
     int indexOf(const QString &number) const;
+    // The package now travels under a new number: the parcel takes it and
+    // keeps the old one among its "formerNumbers". When the new number is
+    // already listed on its own (its email came first), the two become one
+    // entry: this parcel's name, items, picture and dates, with the other's
+    // numbers and items added.
+    bool renumber(const QString &from, const QString &to);
     // Adds a parcel, or fills in the name, source and order of one already
     // there. Returns false only for an empty number.
     bool add(const QString &number, const QString &name, const QString &source, const QString &order);

@@ -343,6 +343,92 @@ private slots:
         QCOMPARE(Mail::read("amazon.com: Sign-in", {}, when, "account-update@amazon.com").kind, Mail::Notice::None);
     }
 
+    void aPackagesNewNumberJoinsItsEntry() {
+        // Cainiao names the number a package travels under now.
+        QByteArray old = cainiaoPickup;
+        old.replace(R"("mailNo":"LP1",)", R"("mailNo":"AP00000000000001","realMailNo":"Latest Tracking Number:\tDSVPH000000002","copyRealMailNo":"DSVPH000000002",)");
+        QCOMPARE(Cainiao::parse(old).latest, QString("DSVPH000000002"));
+        QCOMPARE(Cainiao::parse(cainiaoPickup).latest, QString());
+        QByteArray same = cainiaoPickup;
+        same.replace(R"("mailNo":"LP1",)", R"("mailNo":"LP1","copyRealMailNo":"LP1",)");
+        QCOMPARE(Cainiao::parse(same).latest, QString());
+
+        // Both numbers came by email: two entries for one package, until an
+        // update hears from Cainiao that the first one became the second.
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("cainiao"));
+        QVERIFY(write(dir.filePath("cainiao/AP00000000000001.json"), old));
+        QByteArray newer = cainiaoPickup;
+        newer.replace(R"("mailNo":"LP1",)", R"("mailNo":"DSVPH000000002",)");
+        QVERIFY(write(dir.filePath("cainiao/DSVPH000000002.json"), newer));
+        const QString path = dir.filePath("parcels.json");
+        {
+            Store store(path);
+            QVERIFY(store.add("AP00000000000001", "Silicone case", "aliexpress", "8100000000000011"));
+            QVERIFY(store.update("AP00000000000001", {{"image", "https://ae-pic-a1.aliexpress-media.com/kf/Scase.jpg_220x220.jpg"}}, false));
+            QVERIFY(store.addItems("AP00000000000001", QJsonArray{QJsonObject{{"order", "8100000000000011"}, {"name", "Silicone case"}},
+                                                                  QJsonObject{{"order", "8100000000000022"}, {"name", "Car emblem"}}}));
+            QVERIFY(store.add("DSVPH000000002", "Silicone case cover", "aliexpress", "8100000000000011"));
+            QVERIFY(store.save());
+        }
+        Backend backend(path, dir.filePath("claude"), dir.filePath("parcel"), QUrl::fromLocalFile(dir.filePath("cainiao")).toString());
+        QCOMPARE(backend.parcels().size(), 2);
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        QVERIFY2(backend.error().isEmpty(), qPrintable(backend.error()));
+        QCOMPARE(backend.parcels().size(), 1);
+        const QVariantMap parcel = backend.parcels().first().toMap();
+        QCOMPARE(parcel.value("number").toString(), QString("DSVPH000000002"));
+        QCOMPARE(parcel.value("formerNumbers").toStringList(), QStringList{"AP00000000000001"});
+        // The first entry's name, picture and items stay; tracking goes on.
+        QCOMPARE(parcel.value("name").toString(), QString("Silicone case"));
+        QVERIFY(parcel.value("image").toString().endsWith("Scase.jpg_220x220.jpg"));
+        QCOMPARE(parcel.value("items").toList().size(), 2);
+        QCOMPARE(parcel.value("status").toString(), QString("pickup"));
+
+        // The new number's history starts later: the earlier events stay.
+        QByteArray later = cainiaoPickup;
+        later.replace(R"("mailNo":"LP1",)", R"("mailNo":"DSVPH000000002",)");
+        later.replace(R"(,
+  {"timeStr":"2026-12-12 11:05:00","standerdDesc":"Accepted by carrier","desc":"","actionCode":"PICKUP"})", "");
+        QVERIFY(later.size() < newer.size());
+        QVERIFY(write(dir.filePath("cainiao/DSVPH000000002.json"), later));
+        backend.updateTracking();
+        QTRY_VERIFY(!backend.updating());
+        const QVariantList events = backend.parcels().first().toMap().value("events").toList();
+        QCOMPARE(events.size(), 3);
+        QCOMPARE(events.last().toMap().value("text").toString(), QString("Accepted by carrier"));
+
+        Store store(path);
+        QVERIFY(store.load());
+        // An email or a refresh about the old number finds the same entry.
+        QCOMPARE(store.indexOf("AP00000000000001"), 0);
+        QVERIFY(store.add("AP00000000000001", {}, "aliexpress", "8100000000000011"));
+        QCOMPARE(store.parcels().size(), 1);
+        Mail::Notice n;
+        n.kind = Mail::Notice::Package;
+        n.shop = "aliexpress";
+        n.number = "AP00000000000001";
+        n.orders = {"8100000000000011"};
+        n.when = QDateTime::currentDateTime();
+        Mail::apply(store, {n}, QDateTime::currentDateTime());
+        QCOMPARE(store.parcels().size(), 1);
+        QCOMPARE(store.parcels()[0].toObject().value("number").toString(), QString("DSVPH000000002"));
+
+        // Removing it remembers both numbers.
+        QVERIFY(store.remove("DSVPH000000002"));
+        QVERIFY(store.wasRemoved("AP00000000000001", {}));
+        QVERIFY(store.wasRemoved("DSVPH000000002", {}));
+
+        // Renumbered alone, without a twin, it simply takes the new number.
+        Store single(dir.filePath("single.json"));
+        QVERIFY(single.add("LP00000000001", "Lamp", "aliexpress", {}));
+        QVERIFY(single.renumber("LP00000000001", "lp00000000002"));
+        QCOMPARE(single.parcels()[0].toObject().value("number").toString(), QString("LP00000000002"));
+        QVERIFY(!single.renumber("LP00000000002", "LP00000000002"));
+        QVERIFY(!single.renumber("NOPE", "LP00000000003"));
+    }
+
     void aliexpressShippedOrdersWaitForTheirNumber() {
         QTemporaryDir dir;
         Store store(dir.filePath("parcels.json"));

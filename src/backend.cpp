@@ -396,6 +396,20 @@ void Backend::tracked(const QString &number, QNetworkReply *reply, bool iherb) {
             QJsonObject fields = result.fields;
             if (store.parcels()[at].toObject().value("carrier").toString().isEmpty())
                 fields.insert("carrier", iherb ? "iHerb" : "Cainiao");
+            // The package has a new number: one entry, under that number.
+            if (!result.latest.isEmpty())
+                store.renumber(number, result.latest);
+            // A renumbered package's new number knows only its own part of
+            // the journey: the events from before it stay.
+            const QJsonObject parcel = store.parcels()[store.indexOf(number)].toObject();
+            if (!parcel.value("formerNumbers").toArray().isEmpty() && fields.contains("events")) {
+                QJsonArray events = fields.value("events").toArray();
+                const QString oldest = events.isEmpty() ? QString() : events.last().toObject().value("time").toString();
+                for (const auto &event : parcel.value("events").toArray())
+                    if (oldest.isEmpty() || event.toObject().value("time").toString() < oldest)
+                        events.append(event);
+                fields.insert("events", events);
+            }
             return store.update(number, fields);
         });
     }

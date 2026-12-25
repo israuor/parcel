@@ -73,6 +73,13 @@ Cainiao::Result Cainiao::parse(const QByteArray &body) {
     result.valid = true;
 
     const QJsonObject module = modules.first().toObject();
+    QString newer = module.value("copyRealMailNo").toString();
+    if (newer.isEmpty())
+        newer = module.value("realMailNo").toString().section(':', -1);
+    newer = newer.trimmed().toUpper();
+    static const QRegularExpression plain(QStringLiteral("^[A-Z0-9]{6,40}$"));
+    if (plain.match(newer).hasMatch() && newer != module.value("mailNo").toString().trimmed().toUpper())
+        result.latest = newer;
     const QJsonArray details = module.value("detailList").toArray();
     if (details.isEmpty())
         return result;

@@ -71,10 +71,67 @@ bool Store::save(QString *error) const {
 
 int Store::indexOf(const QString &number) const {
     const QString wanted = normalized(number);
+    if (wanted.isEmpty())
+        return -1;
     for (int i = 0; i < m_parcels.size(); ++i)
         if (m_parcels[i].toObject().value("number").toString() == wanted)
             return i;
+    for (int i = 0; i < m_parcels.size(); ++i)
+        if (m_parcels[i].toObject().value("formerNumbers").toArray().contains(wanted))
+            return i;
     return -1;
+}
+
+bool Store::renumber(const QString &from, const QString &to) {
+    const QString n = normalized(to);
+    const int at = indexOf(from);
+    if (n.isEmpty() || at < 0)
+        return false;
+    QJsonObject parcel = m_parcels[at].toObject();
+    const QString old = parcel.value("number").toString();
+    if (old == n)
+        return false;
+    QJsonArray former = parcel.value("formerNumbers").toArray();
+    if (!former.contains(old))
+        former.append(old);
+    int other = -1;
+    for (int i = 0; i < m_parcels.size(); ++i)
+        if (i != at && m_parcels[i].toObject().value("number").toString() == n)
+            other = i;
+    if (other >= 0) {
+        const QJsonObject twin = m_parcels[other].toObject();
+        for (const auto &number : twin.value("formerNumbers").toArray())
+            if (!former.contains(number) && number.toString() != n)
+                former.append(number);
+        QJsonArray items = parcel.value("items").toArray();
+        for (const auto &item : twin.value("items").toArray()) {
+            const QString order = item.toObject().value("order").toString();
+            bool known = false;
+            for (const auto &mine : items)
+                known = known || mine.toObject().value("order").toString() == order;
+            if (!known)
+                items.append(item);
+        }
+        if (!items.isEmpty())
+            parcel.insert("items", items);
+        // What this entry lacks, the other one may know.
+        for (const QString &key : {"name", "order", "source", "image", "carrier", "eta", "link"})
+            if (parcel.value(key).toString().isEmpty() && !twin.value(key).toString().isEmpty())
+                parcel.insert(key, twin.value(key));
+        // The newer number's tracking is the one that goes on.
+        if (twin.value("updated").toString() >= parcel.value("updated").toString())
+            for (const QString &key : {"status", "summary", "events", "updated", "tracker"})
+                if (twin.contains(key))
+                    parcel.insert(key, twin.value(key));
+        if (twin.value("added").toString() < parcel.value("added").toString())
+            parcel.insert("added", twin.value("added"));
+    }
+    parcel.insert("number", n);
+    parcel.insert("formerNumbers", former);
+    m_parcels[at] = parcel;
+    if (other >= 0)
+        m_parcels.removeAt(other);
+    return true;
 }
 
 bool Store::add(const QString &number, const QString &name, const QString &source, const QString &order) {
@@ -255,6 +312,9 @@ bool Store::remove(const QString &number) {
     if (parcel.contains("order"))
         entry.insert("order", parcel.value("order"));
     m_removed.append(entry);
+    // Its earlier numbers too: an old email about one doesn't bring it back.
+    for (const auto &number : parcel.value("formerNumbers").toArray())
+        m_removed.append(QJsonObject{{"number", number}});
     // The other orders in the package go with it.
     QStringList orders{parcel.value("order").toString()};
     for (const auto &value : parcel.value("items").toArray()) {
